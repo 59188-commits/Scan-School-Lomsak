@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0f1f">
+<title>ระบบบันทึกเวลาเข้าเรียน | หล่มสักวิทยาคม</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="login-mode">
+
+<div id="setup" class="hidden" style="max-width:640px;margin:10vh auto;padding:0 16px">
+  <div class="card"><h3>ยังไม่ได้ตั้งค่า</h3><p class="muted">แก้ค่า FIREBASE_CONFIG ที่ด้านบนของสคริปต์</p></div>
+</div>
+
+<div id="login">
+  <div class="card login-card">
+    <div class="mark logo"><img data-logo="school" alt="โลโก้โรงเรียน"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M9.5 15c.7.7 1.5 1 2.5 1s1.8-.3 2.5-1"/></svg></div>
+    <h1>ระบบบันทึกเวลาเข้าเรียน</h1>
+    <p class="sub">โรงเรียนหล่มสักวิทยาคม · Face Recognition &amp; GPS</p>
+    <div id="loginMsg"></div>
+    <div class="roles">
+      <button type="button" class="rolecard" data-pick="student">
+        <span class="ric"><svg viewBox="0 0 100 100"><path d="M14 100c2-22 16-30 36-30s34 8 36 30z" fill="#f4f6fb"/><path d="M30 100V74M70 100V74" stroke="#7a5a45" stroke-width="7"/><path d="M45 72h10l-2 24-3 3-3-3z" fill="#3b4fc4"/><circle cx="50" cy="42" r="16" fill="#f1cfae"/><path d="M33 42c-2-16 8-22 18-22s19 6 16 22c-2-7-7-11-17-11s-15 4-17 11z" fill="#2a2d3a"/></svg></span>
+        <span class="rlabel">นักเรียน</span>
+      </button>
+      <button type="button" class="rolecard" data-pick="teacher">
+        <span class="ric"><svg viewBox="0 0 100 100"><path d="M14 100c2-22 16-30 36-30s34 8 36 30z" fill="#1b3556"/><path d="M38 70l12 14 12-14-6-4h-12z" fill="#fff"/><path d="M47 72h6l2 22-5 4-5-4z" fill="#7ac143"/><circle cx="50" cy="42" r="16" fill="#f1cfae"/><path d="M33 40c0-14 8-20 18-20s17 6 17 20c-3-6-8-9-17-9s-15 3-18 9z" fill="#15151a"/><g fill="none" stroke="#3b6ea5" stroke-width="2.2"><rect x="37" y="40" width="11" height="8" rx="3"/><rect x="52" y="40" width="11" height="8" rx="3"/><path d="M48 44h4"/></g></svg></span>
+        <span class="rlabel">ครู-เจ้าหน้าที่</span>
+      </button>
+      <button type="button" class="rolecard" data-pick="admin">
+        <span class="ric"><svg viewBox="0 0 100 100"><path d="M14 100c2-22 16-30 36-30s34 8 36 30z" fill="#3a4a6b"/><path d="M38 70l12 14 12-14-6-4h-12z" fill="#fff"/><path d="M47 72h6l2 22-5 4-5-4z" fill="#d6293e"/><circle cx="50" cy="42" r="16" fill="#e9c39b"/><path d="M33 40c0-14 8-20 18-20s17 6 17 20c-3-5-8-8-17-8s-15 3-18 8z" fill="#1f2a44"/></svg></span>
+        <span class="rlabel">ผู้ดูแลระบบ</span>
+      </button>
+    </div>
+    <p id="roleHint" class="rolehint">เลือกประเภทผู้ใช้ก่อนเข้าสู่ระบบ</p>
+    <button id="btnLogin" class="gbtn" disabled>
+      <svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+      เข้าสู่ระบบด้วยอีเมลนักเรียน
+    </button>
+    <p class="note">ใช้อีเมลโรงเรียน @lomsak.ac.th</p>
+    <div class="trial" style="margin:16px 0">ระบบทดลองเพื่อการวิจัย IS ไม่ใช่ระบบเช็คชื่อจริง</div>
+    <div class="logos"><img data-logo="obec" alt="สพฐ."><img data-logo="wcs" alt="World-Class Standard School"></div>
+  </div>
+</div>
+
+<div id="consent" class="hidden">
+  <div class="consent-wrap">
+    <div class="card" style="margin:0">
+      <div class="logos" style="margin-bottom:16px"><img data-logo="school" alt="" style="height:60px"><img data-logo="obec" alt="" style="height:60px"><img data-logo="wcs" alt=""></div>
+      <h2 style="margin:0 0 4px;font-size:22px">ข้อตกลงและความยินยอมก่อนใช้งาน</h2>
+      <p class="muted" style="margin:0">ผู้ใช้: <span id="consentWho"></span> · โปรดอ่านให้ครบก่อนกดยอมรับ</p>
+      <div class="trial">ระบบนี้เป็นระบบทดลอง ไม่ได้ใช้งานจริง จัดทำเพื่อการวิจัย IS</div>
+      <div class="terms">
+        <ol>
+          <li><b>เป็นระบบทดลอง</b> ระบบสแกนใบหน้าเช็คชื่อเข้าเรียนนี้พัฒนาขึ้นเป็นส่วนหนึ่งของโครงงานวิจัย IS (Independent Study) เพื่อทดสอบแนวคิดและประสิทธิภาพ ไม่ใช่ระบบเช็คชื่อจริงของโรงเรียน</li>
+          <li><b>ไม่มีผลต่อสถานะนักเรียน</b> ผลการสแกนในระบบนี้ไม่ถูกนำไปใช้เป็นการเช็คชื่อ คะแนน ผลการเรียน หรือการพิจารณาลงโทษใด ๆ ผู้ใช้ต้องปฏิบัติตามระเบียบและการเช็คชื่อปกติของโรงเรียนตามเดิม</li>
+          <li><b>สมัครใจ</b> การเข้าร่วมทดลองเป็นไปโดยสมัครใจ หากไม่ยอมรับสามารถออกจากระบบได้ทันทีโดยไม่มีผลเสียใด ๆ</li>
+          <li><b>ข้อมูลที่เก็บ</b> อีเมลโรงเรียน ชื่อ นามสกุล ชั้น ห้อง รหัสประจำตัวนักเรียน ข้อมูลใบหน้า รูปถ่ายใบหน้าขนาดเล็ก 1 ภาพ (ใช้เป็นรูปโปรไฟล์) วันเวลาที่สแกน และตำแหน่ง GPS ขณะสแกน</li>
+          <li><b>ข้อมูลใบหน้า</b> ระบบแปลงใบหน้าเป็นชุดตัวเลข (เวกเตอร์) เพื่อใช้เปรียบเทียบ และเก็บรูปถ่ายใบหน้าขนาดเล็กเพียง 1 ภาพ (ตัดจากการสแกนครั้งแรกตอนลงทะเบียน) ไว้แสดงเป็นรูปโปรไฟล์ ไม่เก็บวิดีโอหรือภาพจากการสแกนครั้งอื่น ๆ การลงทะเบียนใบหน้าทำโดยผู้ดูแลระบบเท่านั้น</li>
+          <li><b>วัตถุประสงค์</b> ใช้เพื่อการวิจัยและทดสอบความแม่นยำของระบบเท่านั้น ไม่นำไปขาย เผยแพร่ในรูปที่ระบุตัวตนได้ หรือส่งให้บุคคลภายนอก ผลวิจัยจะรายงานในภาพรวม</li>
+          <li><b>ที่เก็บข้อมูลและผู้เข้าถึง</b> ข้อมูลเก็บใน Firebase และมีสำเนาบันทึกการสแกนใน Google Sheets ของผู้พัฒนา ผู้ที่เข้าถึงได้คือผู้พัฒนาและผู้ดูแลระบบ นักเรียนเห็นเฉพาะข้อมูลของตนเอง</li>
+          <li><b>ระยะเวลาเก็บ</b> เก็บไว้จนสิ้นสุดการวิจัย จากนั้นผู้พัฒนาจะลบข้อมูลส่วนบุคคลและข้อมูลใบหน้าทั้งหมด</li>
+          <li><b>ข้อจำกัดของระบบ</b> ผลการจดจำอาจคลาดเคลื่อนตามแสง มุมหน้า หรือหน้ากากอนามัย ไม่มีการตรวจจับการใช้รูปถ่ายหลอก และตำแหน่ง GPS อาจไม่แม่นยำ จึงห้ามใช้เป็นหลักฐานทางราชการ</li>
+          <li><b>สิทธิ์ของท่าน</b> สามารถถอนความยินยอม ขอดู แก้ไข หรือขอลบข้อมูลของตนเองได้ทุกเมื่อ โดยแจ้งผู้พัฒนาโครงงานหรือผู้ดูแลระบบ</li>
+          <li><b>ผู้เยาว์</b> ผู้ใช้ที่อายุต่ำกว่า 18 ปี ต้องได้รับการรับทราบและอนุญาตจากผู้ปกครองก่อนใช้งาน</li>
+        </ol>
+      </div>
+      <label class="check"><input id="cAgree" type="checkbox"><span>ข้าพเจ้าได้อ่านและเข้าใจข้อตกลงข้างต้น ยอมรับว่านี่เป็นระบบทดลองเพื่อการวิจัย IS ไม่ใช่ระบบจริง และยินยอมให้เก็บข้อมูลตามที่ระบุ (กรณีอายุต่ำกว่า 18 ปี ผู้ปกครองรับทราบแล้ว)</span></label>
+      <button id="btnAccept" class="ok" style="width:100%;margin-top:16px;padding:14px" disabled>ยอมรับและเข้าใช้งาน</button>
+      <button id="btnDecline" class="ghost" style="width:100%;margin-top:10px">ไม่ยอมรับ ออกจากระบบ</button>
+    </div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">
+      <div class="mark logo"><img data-logo="school" alt="โลโก้โรงเรียน"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M9.5 15c.7.7 1.5 1 2.5 1s1.8-.3 2.5-1"/></svg></div>
+      <div><h1>หล่มสักวิทยาคม</h1><small id="who"></small></div>
+    </div>
+    <button class="ghost iconbtn" id="btnLogout" aria-label="ออกจากระบบ">
+      <svg class="i" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M16 8l4 4-4 4M20 12H9"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <div id="subnav" class="subnav hidden">
+      <button class="seg" data-tab="register">ลงทะเบียนใบหน้า</button>
+      <button class="seg" data-tab="students">นักเรียน</button>
+      <button class="seg" data-tab="zone">ขอบเขต</button>
+      <button class="seg" data-tab="logs">ประวัติทั้งหมด</button>
+      <button class="seg" data-tab="stats">สถิติ</button>
+      <button class="seg" data-tab="users">ผู้ดูแล</button>
+    </div>
+
+    <section id="tab-home" class="hidden">
+      <div class="card hero">
+        <div id="hAvatar" class="avatar"></div>
+        <div style="min-width:0">
+          <div id="hName" class="hname"></div>
+          <div id="hInfo" class="muted"></div>
+          <div class="row" style="margin-top:8px"><span id="hReg" class="chip"></span><span id="hToday" class="chip"></span></div>
+        </div>
+      </div>
+      <div id="hMenu" class="menu"></div>
+    </section>
+
+    <section id="tab-stats" class="hidden">
+      <div class="ph"><h2>สถิติการมาเรียน</h2><p id="statSub"></p></div>
+      <div class="card">
+        <button class="ghost sm" id="btnStatBack">กลับหน้าแรก</button>
+        <div id="statTCtl" class="hidden">
+          <div class="grid">
+            <div id="statKindBox"><label>ประเภท</label><select id="statKind"><option value="student">นักเรียน</option><option value="teacher">ครู-เจ้าหน้าที่</option></select></div>
+            <div><label>วันที่</label><input id="statDate" type="date"></div>
+            <div><label>ชั้น</label><select id="statLevel"></select></div>
+            <div><label>ห้อง</label><select id="statRoom"></select></div>
+          </div>
+          <div class="row" style="margin-top:12px;align-items:flex-end">
+            <div><label>รายงานรายเดือน</label><input id="repMonth" type="month" style="max-width:200px"></div>
+            <button id="btnRepCsv" class="ghost sm">ส่งออก CSV</button>
+            <button id="btnRepPrint" class="ghost sm">พิมพ์ / PDF</button>
+          </div>
+          <div class="muted" style="margin-top:6px">รายงานรายเดือนตามชั้น/ห้อง/ประเภทที่เลือกด้านบน</div>
+        </div>
+        <div id="statSCtl" class="hidden"><label>เดือน</label><input id="statMonth" type="month" style="max-width:220px"></div>
+      </div>
+      <div class="card">
+        <h3 id="statTitle"></h3>
+        <div class="tablewrap"><table><thead><tr><th>สถานะการมาเรียน</th><th>จำนวน</th><th>เปอร์เซ็นต์</th></tr></thead><tbody id="statBody"></tbody></table></div>
+        <div class="statchart"><div id="statDonut"></div><div id="statLegend"></div></div>
+      </div>
+      <div class="card hidden" id="statListCard"><h3>รายชื่อและบันทึกสถานะ</h3><p class="muted" id="statHint" style="margin:0 0 8px"></p><div id="statList"></div></div>
+    </section>
+
+    <section id="tab-history" class="hidden">
+      <div class="ph"><h2>ประวัติการสแกนของฉัน</h2><p>รายการสแกนเข้าเรียนทั้งหมดของคุณ</p></div>
+      <div class="card">
+        <div class="row between"><button class="ghost sm" id="btnHistBack">กลับหน้าแรก</button><span id="hStat" class="chip pri"></span></div>
+        <div id="myHistory" class="muted" style="margin-top:10px">ยังไม่มี</div>
+      </div>
+    </section>
+
+    <section id="tab-scan" class="hidden">
+      <div class="ph"><h2>สแกนเข้าโรงเรียน</h2><p>สแกนใบหน้าของตัวเองจากมือถือ ระบบบันทึกเวลาให้อัตโนมัติ</p></div>
+      <div class="card">
+        <div class="row between" style="margin-bottom:14px">
+          <span id="gpsChip" class="chip dot warn">รอตำแหน่ง...</span>
+          <span id="faceChip" class="chip">ใบหน้า</span>
+        </div>
+        
+        <div class="video-wrap">
+          <video id="scanVideo" playsinline muted></video>
+          <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
+        </div>
+        <div id="scanStatus" class="status">กำลังเตรียมระบบ...</div>
+        <div class="row" style="justify-content:center"><button class="ghost sm" id="btnFlipScan">สลับเป็นกล้องหลัง</button><button class="ghost sm" id="btnReload">รีเฟรชข้อมูล</button></div>
+      </div>
+    </section>
+
+    <section id="tab-me" class="hidden">
+      <div class="ph"><h2>ข้อมูลของฉัน</h2><p>กรอกข้อมูลเพื่อสมัครใช้งาน แล้วให้ผู้ดูแลลงทะเบียนใบหน้าให้</p></div>
+      <div class="card">
+        <div class="row between"><h3 id="meTitle" style="margin:0">ข้อมูลนักเรียน</h3><span id="meChip" class="chip">ยังไม่ได้สมัคร</span></div>
+        <div class="grid">
+          <div><label id="lblMId">รหัสประจำตัวนักเรียน</label><input id="mId" inputmode="numeric" placeholder="เช่น 12345"></div>
+          <div><label>ชื่อ</label><input id="mFirst"></div>
+          <div><label>นามสกุล</label><input id="mLast"></div>
+          <div><label id="lblMLevel">ชั้น</label><input id="mLevel" list="levels" placeholder="เช่น ม.5"></div>
+          <div><label id="lblMRoom">ห้อง</label><input id="mRoom" placeholder="เช่น 6"></div>
+        </div>
+        <label class="check"><input id="mConsent" type="checkbox"><span>ข้าพเจ้ายินยอมให้ผู้พัฒนาระบบ (นักเรียนผู้ทำวิจัย IS) เก็บข้อมูลใบหน้าเพื่อใช้ทดลองระบบในงานวิจัย IS เท่านั้น (PDPA) และผู้ปกครองรับทราบแล้ว</span></label>
+        <div id="meMsg" class="muted" style="margin:12px 0"></div>
+        <button id="btnSaveMe" class="ok">บันทึกข้อมูล</button>
+      </div>
+    </section>
+
+    <section id="tab-register" class="hidden">
+      <div class="ph"><h2 id="regTitle">ลงทะเบียนใบหน้า</h2><p>ผู้ดูแลลงทะเบียนใบหน้าให้นักเรียน ที่เครื่องของผู้ดูแลเท่านั้น</p></div>
+      <div class="card">
+        <div class="row between"><h3 style="margin:0">นักเรียนที่สมัครแล้ว รอลงทะเบียนใบหน้า</h3><span id="pendCount" class="chip warn"></span></div>
+        <div id="pendList" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <div class="grid">
+          <div><label>ประเภทบุคคล</label><select id="fKind"><option value="student">นักเรียน</option><option value="teacher">ครู-เจ้าหน้าที่</option></select></div>
+          <div><label>อีเมล</label><input id="fEmail" type="email" placeholder="xxxx@lomsak.ac.th"></div>
+          <div><label id="lblFId">รหัสประจำตัวนักเรียน</label><input id="fId" inputmode="numeric" placeholder="เช่น 12345"></div>
+          <div><label>ชื่อ</label><input id="fFirst"></div>
+          <div><label>นามสกุล</label><input id="fLast"></div>
+          <div><label id="lblFLevel">ชั้น</label><input id="fLevel" list="levels" placeholder="เช่น ม.1"></div>
+          <div><label id="lblFRoom">ห้อง</label><input id="fRoom" placeholder="เช่น 1"></div>
+        </div>
+        <datalist id="levels"><option>ป.1<option>ป.2<option>ป.3<option>ป.4<option>ป.5<option>ป.6<option>ม.1<option>ม.2<option>ม.3<option>ม.4<option>ม.5<option>ม.6</datalist>
+        <label class="check"><input id="fConsent" type="checkbox"><span>ได้รับความยินยอมจากนักเรียนและผู้ปกครองให้ผู้พัฒนาระบบ (นักเรียนผู้ทำวิจัย IS) เก็บข้อมูลใบหน้าเพื่อการวิจัย IS เท่านั้น (PDPA) แล้ว</span></label>
+      </div>
+      <div class="card">
+        <div class="video-wrap">
+          <video id="regVideo" playsinline muted></video>
+          <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
+        </div>
+        <div id="regStatus" class="status">กดปุ่ม "ถ่ายใบหน้า" เพื่อเริ่ม</div>
+        <div id="photoPrevBox" class="center hidden" style="margin-bottom:14px"><div id="photoPrev" class="avatar" style="margin:0 auto 6px"></div><div class="muted">รูปโปรไฟล์ (ตัดจากภาพแรก)</div></div>
+        <div class="row" style="justify-content:center">
+          <button id="btnFlipReg" class="ghost">สลับเป็นกล้องหลัง</button>
+          <button id="btnCapture">ถ่ายใบหน้า (3 ภาพ)</button>
+          <button id="btnSaveStudent" class="ok">บันทึก</button>
+          <button id="btnClearForm" class="ghost">ล้างฟอร์ม</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-students" class="hidden">
+      <div class="ph"><h2>รายชื่อนักเรียน</h2><p>นักเรียนที่ลงทะเบียนใบหน้าแล้ว ค้นหา แก้ไข หรือลบ</p></div>
+      <div class="card">
+        <div class="row between"><h3 style="margin:0">ทั้งหมด</h3><span id="stuCount" class="chip pri"></span></div>
+        <select id="stuKind" style="margin-top:14px"><option value="">ทั้งหมด</option><option value="student">นักเรียน</option><option value="teacher">ครู-เจ้าหน้าที่</option></select>
+        <input id="stuSearch" placeholder="ค้นหา ชื่อ รหัส ชั้น หรืออีเมล" style="margin:10px 0 8px">
+        <div class="tablewrap"><table><thead><tr><th>รหัส</th><th>ชื่อ-นามสกุล</th><th>ชั้น/ห้อง</th><th>อีเมล</th><th></th></tr></thead><tbody id="stuBody"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="tab-zone" class="hidden">
+      <div class="ph"><h2>ขอบเขตการสแกน</h2><p>กำหนดพื้นที่ที่อนุญาตให้สแกนบนแผนที่</p></div>
+      <div class="card">
+        <p class="muted" style="margin:0 0 12px">วงกลม: คลิก 1 จุดเป็นศูนย์กลางแล้วกำหนดรัศมี · หลายเหลี่ยม: คลิกวางจุดพิกัดรอบพื้นที่อย่างน้อย 3 จุด</p>
+        <div class="row" style="margin-bottom:12px">
+          <button id="mCircle" class="seg active sm">วงกลม (รัศมี)</button>
+          <button id="mPoly" class="seg sm">หลายเหลี่ยม (จุดพิกัด)</button>
+          <button id="btnMyPos" class="ghost sm">ตำแหน่งปัจจุบัน</button>
+        </div>
+        <div class="row" style="margin-bottom:12px;flex-wrap:nowrap">
+          <input id="latlng" placeholder="พิกัด เช่น 13.7563, 100.5018" style="flex:1;min-width:0">
+          <button id="btnGoLatLng" class="ghost sm">ไปที่พิกัด</button>
+        </div>
+        <div id="map"></div>
+        <div class="grid" style="margin-top:6px">
+          <div id="radiusBox"><label>รัศมี (เมตร)</label><input id="zRadius" type="number" min="10" max="5000" value="100"></div>
+          <div><label>ชื่อโซน</label><input id="zName" placeholder="เช่น ประตูหน้า"></div>
+        </div>
+        <div id="draftInfo" class="muted" style="margin:10px 0"></div>
+        <div class="row">
+          <button id="btnAddZone" class="ok sm">เพิ่มโซนนี้</button>
+          <button id="btnUndoPt" class="ghost sm">ลบจุดล่าสุด</button>
+          <button id="btnClearDraft" class="ghost sm">ล้างที่วาด</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>โซนที่บันทึกไว้</h3>
+        <label class="check" style="margin-top:0"><input id="zEnabled" type="checkbox"><span>บังคับตรวจตำแหน่งตอนสแกน (ปิด = สแกนได้ทุกที่)</span></label>
+        <label>ความแม่นยำ GPS ที่ยอมรับได้ (เมตร) — ถ้าแย่กว่านี้จะไม่ให้สแกน</label>
+        <input id="zAcc" type="number" min="10" max="1000" value="100" style="max-width:200px">
+        <label>เวลาเข้าเรียนที่นับว่ามาสาย (หลังเวลานี้ = มาสาย)</label>
+        <input id="zLate" type="time" value="08:00" style="max-width:200px">
+        <label>เวลาเริ่มสแกนกลับบ้าน (สแกนกลับบ้านได้หลังเวลานี้)</label>
+        <input id="zOut" type="time" value="15:55" style="max-width:200px">
+        <label>วันหยุดพิเศษ (ไม่นับขาดเรียนในสถิติ)</label>
+        <div class="row"><input id="hDate" type="date" style="max-width:190px"><input id="hName" placeholder="ชื่อวันหยุด (ไม่บังคับ)" style="flex:1;min-width:160px"><button id="btnAddHol" class="ok sm">เพิ่มวันหยุด</button></div>
+        <div id="holList" style="margin-top:8px"></div>
+        <div id="zoneList" style="margin-top:12px"></div>
+        <button id="btnSaveZoneCfg" style="margin-top:12px">บันทึกการตั้งค่า</button>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="hidden">
+      <div class="ph"><h2>ประวัติการสแกนทั้งหมด</h2><p>ดูรายวัน ตรวจคนที่ยังไม่สแกน และส่งออกเป็นไฟล์ CSV</p></div>
+      <div class="card">
+        <div class="row">
+          <input id="logDate" type="date" style="max-width:190px">
+          <select id="logKind" style="width:auto"><option value="student">นักเรียน</option><option value="teacher">ครู-เจ้าหน้าที่</option></select>
+          <button id="btnLoadLogs" class="sm">ดูข้อมูล</button>
+          <button id="btnCsv" class="ghost sm">ส่งออก CSV</button>
+        </div>
+        <label class="check"><input id="showAbsent" type="checkbox"><span>แสดงคนที่ยังไม่สแกน</span></label>
+        <div class="row" style="margin:14px 0 6px"><span id="logPresent" class="chip ok"></span><span id="logAbsent" class="chip bad"></span></div>
+        <div id="logMetrics" class="row" style="margin:0 0 10px"></div>
+        <div class="tablewrap"><table><thead><tr><th>เวลา</th><th>รหัส</th><th>ชื่อ-นามสกุล</th><th>ชั้น/ห้อง</th><th>โซน</th><th>ตำแหน่ง</th><th>ตรวจสอบ</th></tr></thead><tbody id="logBody"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="tab-users" class="hidden">
+      <div class="ph"><h2>ผู้ดูแลและครู-เจ้าหน้าที่</h2><p>เฉพาะผู้ดูแลระบบเท่านั้นที่เพิ่มหรือลบสิทธิ์ได้ · ครู-เจ้าหน้าที่ต้องสแกนใบหน้ามาโรงเรียนแยกจากนักเรียน</p></div>
+      <div class="card">
+        <div class="row">
+          <select id="uRole" style="width:auto"><option value="teacher">ครู-เจ้าหน้าที่</option><option value="admin">ผู้ดูแลระบบ</option></select>
+          <input id="uMail" type="email" placeholder="name@lomsak.ac.th" style="flex:1;min-width:200px">
+          <button id="btnAddUser" class="ok sm">เพิ่ม</button>
+        </div>
+        <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>อีเมล</th><th>สิทธิ์</th><th></th></tr></thead><tbody id="userBody"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <button data-nav="home">
+      <svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9z"/></svg>
+      <span>หน้าแรก</span>
+    </button>
+    <button data-nav="scan" class="nonadmin">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M9.5 15c.7.7 1.5 1 2.5 1s1.8-.3 2.5-1"/></svg>
+      <span>สแกน</span>
+    </button>
+    <button data-nav="me" class="nonadmin">
+      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/></svg>
+      <span>ข้อมูลฉัน</span>
+    </button>
+    <button data-nav="admin" class="adminonly hidden">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+      <span>ผู้ดูแล</span>
+    </button>
+  </nav>
+</div>
+
+<div id="confirmModal" class="modal hidden">
+  <div class="card box">
+    <div id="cAvatar" class="avatar" style="margin:0 auto 12px"></div>
+    <div class="muted">ตรวจพบนักเรียน</div>
+    <div id="cName" class="hname" style="margin:4px 0 6px"></div>
+    <div id="cInfo" class="muted"></div>
+    <div id="cTime" class="chip pri" style="margin:14px 0 6px"></div>
+    <div id="cScore" class="muted" style="margin-bottom:18px"></div>
+    <button id="btnConfirm" class="ok" style="width:100%;padding:15px;font-size:17px">ยืนยันเข้าเรียน</button>
+    <button id="btnNotMe" class="ghost" style="width:100%;margin-top:10px">ไม่ใช่ฉัน</button>
+  </div>
+</div>
+
+<div id="mask" class="loadmask hidden"><div class="spin"></div><div>กำลังโหลด...</div></div>
+
+<script>
+const LOGOS={school:"assets/logo-school.png",obec:"assets/logo-obec.png",wcs:"assets/logo-wcs.png"};
+document.querySelectorAll("img[data-logo]").forEach(function(i){i.src=LOGOS[i.dataset.logo];});
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
