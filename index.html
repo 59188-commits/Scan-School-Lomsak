@@ -258,7 +258,7 @@ select{color-scheme:dark}
 </div>
 
 <div id="app" class="hidden">
-  <div id="offBar" class="offbar hidden">ออฟไลน์ · ดูได้เฉพาะข้อมูลที่โหลดไว้แล้ว การสแกนและบันทึกต้องใช้อินเทอร์เน็ต</div>
+  <div id="offBar" class="offbar hidden">ออฟไลน์ · สแกนได้ตามปกติ ระบบเก็บไว้ในเครื่องแล้วส่งให้เองเมื่อมีอินเทอร์เน็ต (เมนูอื่นต้องออนไลน์)</div>
   <header>
     <div class="brand">
       <div class="mark logo"><img data-logo="school" alt="โลโก้โรงเรียน"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M9.5 15c.7.7 1.5 1 2.5 1s1.8-.3 2.5-1"/></svg></div>
@@ -344,6 +344,7 @@ select{color-scheme:dark}
           <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
         </div>
         <div id="scanStatus" class="status">กำลังเตรียมระบบ...</div>
+        <div id="queueBar" class="muted hidden" style="text-align:center;margin:10px 0"><span id="queueTxt"></span> <button class="ghost sm hidden" id="btnSyncNow">ส่งตอนนี้</button> <button class="ghost sm hidden" id="btnClearRej">ลบที่ส่งไม่ผ่าน</button></div>
         <div class="row" style="justify-content:center"><button class="ghost sm" id="btnFlipScan">สลับเป็นกล้องหลัง</button><button class="ghost sm" id="btnReload">รีเฟรชข้อมูล</button><button class="ghost sm" id="btnScanHelp">สแกนไม่ผ่าน?</button></div>
       </div>
     </section>
@@ -683,6 +684,26 @@ service cloud.firestore {
         && request.resource.data.get('kind', 'student') == get(/databases/$(db)/documents/students/$(request.resource.data.studentId)).data.get('kind', 'student');
     }
 
+    // สแกนออฟไลน์: ซิงก์ย้อนหลังได้ไม่เกิน 3 วัน เวลาสแกน (ts) มาจากเครื่อง ต้องตรงกับ devTs ไม่อยู่ในอนาคต และต้องติดธง offline
+    function tsBkk()  { return request.resource.data.ts + duration.value(7, 'h'); }
+    function tsDate() { return string(tsBkk().year()) + '-' + p2(tsBkk().month()) + '-' + p2(tsBkk().day()); }
+    function tsMin()  { return tsBkk().hours() * 60 + tsBkk().minutes(); }
+    function offlineOk(id) {
+      return isSchool()
+        && request.resource.data.offline == true
+        && request.resource.data.get('flags', '').matches('.*offline.*')
+        && request.resource.data.email == mailOf()
+        && id == request.resource.data.date + '_' + request.resource.data.studentId
+        && request.resource.data.ts is timestamp
+        && request.resource.data.devTs is number
+        && request.resource.data.ts.toMillis() == request.resource.data.devTs
+        && request.resource.data.date == tsDate()
+        && request.resource.data.devTs <= request.time.toMillis() + 300000
+        && request.resource.data.devTs >= request.time.toMillis() - 259200000
+        && get(/databases/$(db)/documents/students/$(request.resource.data.studentId)).data.email == mailOf()
+        && request.resource.data.get('kind', 'student') == get(/databases/$(db)/documents/students/$(request.resource.data.studentId)).data.get('kind', 'student');
+    }
+
     // สิทธิ์ผู้ดูแล/ครู: เพิ่ม-ลบได้เฉพาะผู้ดูแลระบบ
     match /admins/{mail} {
       allow read: if isAdmin() || own(mail);
@@ -713,7 +734,7 @@ service cloud.firestore {
     match /scans/{id} {
       allow get: if isStaff() || (isSchool() && (resource == null || resource.data.email == mailOf()));
       allow list: if isStaff() || (isSchool() && resource.data.email == mailOf());
-      allow create: if scanOk(id) && nowMin() < outMin() + 3;
+      allow create: if (scanOk(id) && nowMin() < outMin() + 3) || (offlineOk(id) && tsMin() < outMin() + 3);
       allow update: if isAdmin();
       allow delete: if isStaff();
     }
@@ -722,7 +743,7 @@ service cloud.firestore {
     match /checkouts/{id} {
       allow get: if isStaff() || (isSchool() && (resource == null || resource.data.email == mailOf()));
       allow list: if isStaff() || (isSchool() && resource.data.email == mailOf());
-      allow create: if scanOk(id) && nowMin() >= outMin() - 3;
+      allow create: if (scanOk(id) && nowMin() >= outMin() - 3) || (offlineOk(id) && tsMin() >= outMin() - 3);
       allow update: if isAdmin();
       allow delete: if isStaff();
     }
@@ -764,7 +785,7 @@ service cloud.firestore {
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, query, where, serverTimestamp, onSnapshot, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, query, where, serverTimestamp, Timestamp, onSnapshot, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -798,6 +819,96 @@ let modelsReady = false;
 
 const withD = s => { s._d = (s.descriptors || []).map(x => Float32Array.from(x.v)); return s; };
 
+/* ---------------- ออฟไลน์: เวลาอ้างอิง · แคชข้อมูลผู้ใช้ · คิวสแกน ----------------
+   หลักการ: ข้อมูลของตัวเอง (ใบหน้า โซน ฯลฯ) ถูกเก็บในเครื่องทุกครั้งที่โหลดสำเร็จ
+   ตอนไม่มีเน็ตยังสแกนได้ รายการเก็บในคิว (localStorage) แล้วส่งขึ้น Firestore อัตโนมัติเมื่อกลับมาออนไลน์
+   เวลาที่สแกนออฟไลน์ = เวลาเครื่อง + ส่วนต่างจากเซิร์ฟเวอร์ที่วัดไว้ครั้งล่าสุด (ห้ามย้อนกลับ) และติดธง "offline" ทุกรายการ */
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+let hasRole = null, dataFromCache = false;
+const bkkIso = ms => new Date(ms + 7 * 3600000).toISOString();
+const bkkDate = ms => bkkIso(ms).slice(0, 10);
+
+let clk = lsGet("clk_v1", { skew: 0, maxSeen: 0 });
+async function syncClock() {
+  if (!navigator.onLine) return false;
+  try {
+    const t0 = Date.now();
+    const r = await withTimeout(fetch("./?_clk=" + t0, { method: "HEAD", cache: "no-store" }), 6000, "timeout");
+    const d = r.headers.get("Date"); if (!d) return false;
+    const t1 = Date.now(), srv = Date.parse(d) + (+r.headers.get("Age") || 0) * 1000 + (t1 - t0) / 2;
+    if (!isFinite(srv)) return false;
+    clk = { skew: Math.round(srv - t1), maxSeen: t1, saved: t1 }; lsSet("clk_v1", clk);
+    return true;
+  } catch (e) { return false; }
+}
+function clkBump() { const d = Date.now(); if (d > (clk.maxSeen || 0)) { clk.maxSeen = d; if (d - (clk.saved || 0) > 20000) { clk.saved = d; lsSet("clk_v1", clk); } } }
+const clkBack = () => Date.now() < (clk.maxSeen || 0) - 120000;
+const nowSrv = () => Math.max(Date.now(), clk.maxSeen || 0) + (clk.skew || 0);
+
+const SNAP_KEY = "offsnap_v1", Q_KEY = "offq_v1", DONE_KEY = "done_v1";
+function snapSave() {
+  if (role === "admin" || !mail) return;
+  lsSet(SNAP_KEY, { mail, has: hasRole, advisor, geofence, profile, myStudent: myStudent ? (({ _d, ...r }) => r)(myStudent) : null, at: Date.now() });
+}
+const snapRead = () => { const sn = lsGet(SNAP_KEY, null); return sn && sn.mail === mail ? sn : null; };
+function snapApply(sn) {
+  geofence = { enabled: true, maxAccuracy: 100, zones: [], ...(sn.geofence || {}) };
+  profile = sn.profile || null; myStudent = sn.myStudent ? withD(sn.myStudent) : null;
+  students = []; pending = []; dataFromCache = true;
+}
+function doneSet(coll, id, ts) {
+  const m = lsGet(DONE_KEY, {}), cut = Date.now() - 7 * 86400000;
+  for (const k in m) if (m[k] < cut) delete m[k];
+  m[mail + "|" + coll + "|" + id] = ts; lsSet(DONE_KEY, m);
+}
+const doneGet = (coll, id) => lsGet(DONE_KEY, {})[mail + "|" + coll + "|" + id] || 0;
+const qMine = () => lsGet(Q_KEY, []).filter(x => x.mail === mail);
+function qDrop(it) { lsSet(Q_KEY, lsGet(Q_KEY, []).filter(x => !(x.mail === it.mail && x.coll === it.coll && x.id === it.id))); }
+function updQueueUI() {
+  const bar = $("#queueBar"); if (!bar) return;
+  const q = qMine(), pend = q.filter(x => !x.rejected).length, rej = q.length - pend, parts = [];
+  if (!navigator.onLine) parts.push("ออฟไลน์");
+  if (dataFromCache && navigator.onLine) parts.push("ใช้ข้อมูลที่เก็บไว้ในเครื่อง");
+  if (pend) parts.push(`รอส่งขึ้นระบบ ${pend} รายการ`);
+  if (rej) parts.push(`ส่งไม่ผ่าน ${rej} รายการ`);
+  show(bar, parts.length > 0);
+  $("#queueTxt").textContent = parts.join(" · ");
+  show($("#btnSyncNow"), navigator.onLine && pend > 0);
+  show($("#btnClearRej"), rej > 0);
+}
+let syncing = false;
+async function syncQueue() {
+  if (syncing || !navigator.onLine || !me) return;
+  const q = qMine().filter(x => !x.rejected);
+  if (!q.length) return updQueueUI();
+  syncing = true;
+  try {
+    await syncClock();
+    for (const it of q) {
+      const ref = doc(db, it.coll, it.id);
+      try {
+        const ex = await withTimeout(getDoc(ref), 10000, "net-timeout");
+        if (!ex.exists()) {
+          await withTimeout(setDoc(ref, { ...it.data, ts: Timestamp.fromMillis(it.data.devTs), syncedAt: serverTimestamp() }), 15000, "net-timeout");
+          if (it.sheet) sheetLog(it.sheet.name + " (ออฟไลน์)", it.sheet.pos);
+        }
+        qDrop(it);
+      } catch (e) {
+        if (e && e.code === "permission-denied") {
+          const all = lsGet(Q_KEY, []), t = all.find(x => x.mail === it.mail && x.coll === it.coll && x.id === it.id);
+          if (t) { t.rejected = true; t.err = "ถูกระบบปฏิเสธ (เก่าเกิน 3 วัน, เวลาไม่ถูกต้อง หรือซ้ำ)"; lsSet(Q_KEY, all); }
+        } else break;   // เน็ตมีปัญหา หยุดแล้วลองใหม่รอบหน้า
+      }
+    }
+  } finally { syncing = false; updQueueUI(); }
+}
+$("#btnSyncNow").onclick = () => syncQueue();
+$("#btnClearRej").onclick = () => { if (confirm("ลบรายการที่ส่งไม่ผ่านออกจากเครื่อง? (รายการเหล่านี้จะไม่ถูกบันทึกเข้าระบบ)")) { lsSet(Q_KEY, lsGet(Q_KEY, []).filter(x => !(x.mail === mail && x.rejected))); updQueueUI(); } };
+addEventListener("online", () => { updQueueUI(); setTimeout(async () => { if (!me) return; await syncClock(); if (dataFromCache && !busy) await loadData(); syncQueue(); }, 1500); });
+addEventListener("offline", updQueueUI);
+setInterval(() => { if (me && navigator.onLine && qMine().some(x => !x.rejected)) syncQueue(); }, 45000);
+
 /* ---------------- Auth ---------------- */
 const getPick = () => { try { return localStorage.getItem("loginAs") || ""; } catch (e) { return ""; } };
 function applyPick(p) {
@@ -812,7 +923,12 @@ $("#btnLogin").onclick = async () => {
   try { await signInWithPopup(auth, new GoogleAuthProvider()); }
   catch (e) { $("#loginMsg").textContent = "เข้าสู่ระบบไม่สำเร็จ: " + (e.code || e.message); }
 };
-$("#btnLogout").onclick = () => signOut(auth);
+$("#btnLogout").onclick = () => {
+  const n = qMine().filter(x => !x.rejected).length;
+  if (n && !confirm(`ยังมีสแกน ${n} รายการที่ยังไม่ส่งขึ้นระบบ ออกจากระบบตอนนี้ข้อมูลจะค้างในเครื่องจนกว่าจะเข้าสู่ระบบด้วยบัญชีเดิมอีกครั้งตอนมีอินเทอร์เน็ต ต้องการออกจากระบบ?`)) return;
+  try { localStorage.removeItem(SNAP_KEY); } catch (e) { }
+  signOut(auth);
+};
 
 onAuthStateChanged(auth, async user => {
   stopScan(); stopCam();
@@ -829,7 +945,15 @@ onAuthStateChanged(auth, async user => {
 async function enterApp(user) {
   let has = null;
   if (mail === SUPER_ADMIN) has = "admin";
-  else { try { const d = await getDoc(doc(db, "admins", mail)); if (d.exists()) { has = d.data().role; const a = d.data(); advisor = a.advisorRoom ? { level: a.advisorLevel, room: a.advisorRoom } : null; } } catch (e) { } }
+  else {
+    const sn = snapRead();
+    if (!navigator.onLine && sn) { has = sn.has || null; advisor = sn.advisor || null; }
+    else {
+      try { const d = await withTimeout(getDoc(doc(db, "admins", mail)), 8000, "net-timeout"); if (d.exists()) { has = d.data().role; const a = d.data(); advisor = a.advisorRoom ? { level: a.advisorLevel, room: a.advisorRoom } : null; } }
+      catch (e) { if (sn) { has = sn.has || null; advisor = sn.advisor || null; } }
+    }
+  }
+  hasRole = has;
   const pick = getPick() || "student";
   const deny = async m => { await signOut(auth); $("#loginMsg").textContent = m; };
   if (pick === "admin") { if (has !== "admin") return deny("บัญชีนี้ไม่ได้รับสิทธิ์ผู้ดูแลระบบ"); role = "admin"; }
@@ -845,6 +969,7 @@ async function enterApp(user) {
   await loadData();
   go("home");
   setTimeout(() => ensureModels().catch(() => { }), 300);
+  syncClock().then(() => syncQueue()); updQueueUI();
 }
 
 /* ---------------- ข้อตกลงก่อนใช้งาน (ต้องติ๊กยอมรับ) ---------------- */
@@ -869,23 +994,30 @@ $("#btnDecline").onclick = () => signOut(auth);
 /* ---------------- Data ---------------- */
 async function loadData() {
   show($("#mask"), true);
+  const sn = role !== "admin" ? snapRead() : null;
+  if (!navigator.onLine && sn) { snapApply(sn); show($("#mask"), false); updQueueUI(); return; }
   try {
-    const gs = await getDoc(doc(db, "settings", "geofence"));
-    if (gs.exists()) geofence = { enabled: true, maxAccuracy: 100, zones: [], ...gs.data() };
-    const ps = await getDoc(doc(db, "profiles", mail));
-    profile = ps.exists() ? ps.data() : null;
-    const ms = await getDocs(query(collection(db, "students"), where("email", "==", mail)));
-    myStudent = ms.docs.length ? withD(ms.docs[0].data()) : null;
-    if (role === "admin") {
-      const [ss, pp] = await Promise.all([getDocs(collection(db, "students")), getDocs(collection(db, "profiles"))]);
-      students = ss.docs.map(d => withD(d.data()));
-      pending = pp.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.faceRegistered);
-    } else if (role === "teacher") {
-      const pp = await getDocs(collection(db, "profiles"));
-      students = pp.docs.map(d => d.data()).filter(p => p.faceRegistered && kindOf(p) === "student");
-    }
-  } catch (e) { alert("โหลดข้อมูลไม่สำเร็จ: " + e.message); }
-  show($("#mask"), false);
+    await withTimeout((async () => {
+      const gs = await getDoc(doc(db, "settings", "geofence"));
+      if (gs.exists()) geofence = { enabled: true, maxAccuracy: 100, zones: [], ...gs.data() };
+      const ps = await getDoc(doc(db, "profiles", mail));
+      profile = ps.exists() ? ps.data() : null;
+      const ms = await getDocs(query(collection(db, "students"), where("email", "==", mail)));
+      myStudent = ms.docs.length ? withD(ms.docs[0].data()) : null;
+      if (role === "admin") {
+        const [ss, pp] = await Promise.all([getDocs(collection(db, "students")), getDocs(collection(db, "profiles"))]);
+        students = ss.docs.map(d => withD(d.data()));
+        pending = pp.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.faceRegistered);
+      } else if (role === "teacher") {
+        const pp = await getDocs(collection(db, "profiles"));
+        students = pp.docs.map(d => d.data()).filter(p => p.faceRegistered && kindOf(p) === "student");
+      }
+    })(), 20000, "หมดเวลาเชื่อมต่อ");
+    dataFromCache = false; snapSave();
+  } catch (e) {
+    if (sn) snapApply(sn); else alert("โหลดข้อมูลไม่สำเร็จ: " + e.message);
+  }
+  show($("#mask"), false); updQueueUI();
 }
 
 /* ---------------- Tabs ---------------- */
@@ -894,6 +1026,7 @@ const ALL_TABS = ["home", "scan", "me", "history", "stats", "advisor", "leave", 
 $$("#nav [data-nav]").forEach(b => b.onclick = () => go(b.dataset.nav === "admin" ? "register" : b.dataset.nav));
 $$("#subnav [data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
 function go(tab) {
+  if (!navigator.onLine && tab !== "home" && tab !== "scan") { alert("เมนูนี้ต้องเชื่อมต่ออินเทอร์เน็ต (ตอนออฟไลน์ใช้ได้เฉพาะหน้าแรกและสแกน)"); tab = "home"; }
   const allowed = role === "admin" ? ["home", "stats", ...ADMIN_TABS] : ["home", "scan", "me", "history", "stats", ...(role === "teacher" && advisor ? ["advisor"] : []), ...(role === "user" ? ["leave"] : [])];
   if (!allowed.includes(tab)) tab = "home";
   const isAdminTab = ADMIN_TABS.includes(tab);
@@ -989,10 +1122,13 @@ async function renderHome() {
   const html = MENU.filter(m => [...m[3]].some(ch => aud.includes(ch))).map(m => card(m[0], m[1], m[0] === "stats" && isStaff() ? "สถิติ และบันทึกสถานะ (ลา/กิจกรรม)" : m[2])).join("");
   $("#hMenu").innerHTML = html;
   $$("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go));
-  if (role !== "admin") loadMyHistory();
-  if (myStudent && role !== "admin") {
+  if (role !== "admin" && navigator.onLine) loadMyHistory();
+  if (myStudent && role !== "admin" && !navigator.onLine) {
+    const dn = doneGet("scans", `${bkkDate(nowSrv())}_${myStudent.studentId}`);
+    if (dn) { t.className = "chip warn"; t.textContent = `วันนี้สแกนแล้ว ${timeTH(new Date(dn))} (รอส่งขึ้นระบบ)`; }
+  } else if (myStudent && role !== "admin") {
     try {
-      const ex = await getDoc(doc(db, "scans", `${todayStr()}_${myStudent.studentId}`));
+      const ex = await withTimeout(getDoc(doc(db, "scans", `${todayStr()}_${myStudent.studentId}`)), 7000, "net-timeout");
       if (ex.exists()) { const d = ex.data().ts?.toDate?.(); t.className = "chip ok"; t.textContent = `วันนี้สแกนแล้ว ${d ? timeTH(d) : ""}`; }
     } catch (e) { }
   }
@@ -1002,28 +1138,106 @@ async function renderHome() {
 let stream = null;
 let regFacing = "user", scanFacing = "user";
 const facingName = f => f === "user" ? "กล้องหน้า" : "กล้องหลัง";
+function withTimeout(p, ms, msg) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error(msg)), ms);
+    Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+  });
+}
+// getUserMedia บน iOS บางครั้งไม่ตอบกลับเลย: ใส่ timeout และปิดสตรีมที่มาช้า ไม่ให้กล้องค้างเปิด
+function getStream(constraints, ms) {
+  return new Promise((res, rej) => {
+    let late = false;
+    const t = setTimeout(() => { late = true; rej(new Error("กล้องไม่ตอบสนอง (หมดเวลา) ปิดแอปอื่นที่ใช้กล้องอยู่แล้วลองใหม่")); }, ms);
+    navigator.mediaDevices.getUserMedia(constraints).then(
+      s => { if (late) s.getTracks().forEach(x => x.stop()); else { clearTimeout(t); res(s); } },
+      e => { if (!late) { clearTimeout(t); rej(e); } });
+  });
+}
+let camGen = 0, camVideo = null, camFacing = "user", camWatch = 0, camRestarting = false, camRestartLog = [];
+// คืน true เมื่อกล้องพร้อม, false เมื่อถูกยกเลิกกลางทาง (เช่น ผู้ใช้เปลี่ยนหน้า)
 async function startCam(video, facing = "user") {
   stopCam();
-  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+  const gen = ++camGen;
+  const s = await getStream({ video: { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } }, audio: false }, 20000);
+  if (gen !== camGen) { s.getTracks().forEach(x => x.stop()); return false; }
+  stream = s; camVideo = video; camFacing = facing;
+  video.muted = true; video.playsInline = true;
   video.classList.toggle("back", facing === "environment");
-  video.srcObject = stream;
-  await video.play();
+  video.srcObject = s;
+  try { await withTimeout(video.play(), 8000, "เริ่มภาพจากกล้องไม่ได้"); }
+  catch (e) { if (gen === camGen) { stopCam(); } throw e; }
+  if (gen !== camGen) return false;
+  const tr = s.getVideoTracks()[0];
+  if (tr) tr.onended = () => { if (gen === camGen) restartCam("กล้องหยุดทำงาน"); };
+  let lastT = -1, same = 0;
+  camWatch = setInterval(() => {
+    if (gen !== camGen) return clearInterval(camWatch);
+    if (document.hidden) { same = 0; return; }
+    const t = s.getVideoTracks()[0];
+    if (!t || t.readyState === "ended") return restartCam("กล้องหยุดทำงาน");
+    if (video.paused) video.play().catch(() => { });
+    if (video.currentTime === lastT) { if (++same >= 3) { same = 0; restartCam("ภาพจากกล้องค้าง"); } }
+    else { same = 0; lastT = video.currentTime; }
+  }, 2000);
+  return true;
 }
-function stopCam() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
+function stopCam() {
+  camGen++; clearInterval(camWatch); camWatch = 0;
+  const s = stream; stream = null;
+  if (s) s.getTracks().forEach(t => { t.onended = null; try { t.stop(); } catch (e) { } });
+  if (camVideo) { try { camVideo.pause(); camVideo.srcObject = null; } catch (e) { } }
+  camVideo = null;
+}
+// เปิดกล้องใหม่อัตโนมัติเมื่อภาพค้าง/สตรีมหลุด (เช่น สลับแอป ล็อกจอ แอปอื่นแย่งกล้อง)
+async function restartCam(why) {
+  if (!camVideo || camRestarting) return;
+  const v = camVideo, f = camFacing;
+  const st = v.id === "regVideo" ? $("#regStatus") : $("#scanStatus");
+  const now = Date.now();
+  camRestartLog = camRestartLog.filter(t => now - t < 60000); camRestartLog.push(now);
+  if (camRestartLog.length > 4) {
+    stopCam();
+    return setStatus(st, "กล้องไม่เสถียร\nกดปุ่ม รีเฟรชข้อมูล หรือปิดแอปแล้วเปิดใหม่", "bad");
+  }
+  camRestarting = true;
+  try {
+    setStatus(st, why + " กำลังเชื่อมต่อกล้องใหม่...", "warn");
+    const ok = await startCam(v, f);
+    if (ok && v.id === "scanVideo" && scanning && !busy) setStatus(st, READY);
+    else if (ok) setStatus(st, "กล้องพร้อมแล้ว", "ok");
+  } catch (e) { setStatus(st, "เปิดกล้องไม่ได้: " + e.message + "\nกดปุ่ม รีเฟรชข้อมูล เพื่อลองใหม่", "bad"); }
+  finally { camRestarting = false; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !camVideo || !stream) return;
+  const t = stream.getVideoTracks()[0];
+  if (!t || t.readyState !== "live") restartCam("กลับมาที่แอป");
+  else camVideo.play().catch(() => { });
+});
+window.addEventListener("pageshow", e => { if (e.persisted && camVideo) restartCam("กลับมาที่แอป"); });
 let modelsPromise = null;
+const MODEL_URLS = [MODEL_URL, "https://unpkg.com/@vladmandic/face-api@1.7.13/model/"];
 function ensureModels() {
   if (modelsReady) return Promise.resolve();
   if (!modelsPromise) {
     modelsPromise = (async () => {
       try { await faceapi.tf.ready(); } catch (e) { }
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-      ]);
+      let err = null;
+      for (const url of MODEL_URLS) {
+        try {
+          await withTimeout(Promise.all([
+            faceapi.nets.tinyFaceDetector.loadFromUri(url),
+            faceapi.nets.faceLandmark68Net.loadFromUri(url),
+            faceapi.nets.faceRecognitionNet.loadFromUri(url)
+          ]), 25000, "โหลดโมเดลหมดเวลา");
+          err = null; break;
+        } catch (e) { err = e; }
+      }
+      if (err) throw err;
       modelsReady = true;
       // อุ่นเครื่อง: รันหนึ่งรอบให้ WebGL คอมไพล์เชเดอร์ล่วงหน้า ครั้งแรกที่สแกนจริงจะเร็วขึ้น
-      try { const c = document.createElement("canvas"); c.width = c.height = 160; await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })).withFaceLandmarks().withFaceDescriptor(); } catch (e) { }
+      try { const c = document.createElement("canvas"); c.width = c.height = 160; await withTimeout(faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })).withFaceLandmarks().withFaceDescriptor(), 10000, "warmup"); } catch (e) { }
     })().catch(e => { modelsPromise = null; throw e; });
   }
   return modelsPromise;
@@ -1075,7 +1289,7 @@ function refreshGps() {
 }
 
 /* ---------------- Scan (สแกนใบหน้าตัวเอง) ---------------- */
-let scanning = false, busy = false, streak = 0;
+let scanning = false, busy = false, streak = 0, loopId = 0, detStalls = 0;
 let tFace = 0, misses = 0, lastSeen = 0;
 let scanMode = "in";
 let READY = "พร้อมสแกนเข้าเรียน มองกล้องตรง ๆ";
@@ -1095,19 +1309,24 @@ async function startScan() {
   const st = $("#scanStatus");
   faceChip();
   setScanMode(nowMin() >= outMin() ? "out" : "in");
-  if (!navigator.onLine) return setStatus(st, "ออฟไลน์\nต้องเชื่อมต่ออินเทอร์เน็ตก่อนจึงจะสแกนและบันทึกเวลาได้", "warn");
+  updQueueUI();
   if (!profile) return setStatus(st, 'ยังไม่ได้สมัคร\nไปที่เมนู "ข้อมูลฉัน" เพื่อกรอกข้อมูล', "warn");
   if (!myStudent) return setStatus(st, "รอผู้ดูแลลงทะเบียนใบหน้าให้\nนำมือถือไปติดต่อผู้ดูแล", "warn");
-  scanning = true; busy = false; streak = 0;
-  setStatus(st, "กำลังโหลดโมเดลใบหน้า...");
-  try { await ensureModels(); await startCam($("#scanVideo"), scanFacing); }
-  catch (e) { scanning = false; return setStatus(st, "เปิดกล้องไม่ได้: " + e.message, "bad"); }
-  if (!scanning) return;
+  scanning = true; busy = false; streak = 0; detStalls = 0; liveReset();
+  const id = ++loopId;
+  setStatus(st, modelsReady ? "กำลังเปิดกล้อง..." : "กำลังโหลดโมเดลใบหน้า... (ครั้งแรกอาจใช้เวลาสักครู่)");
+  try { await ensureModels(); }
+  catch (e) { if (id === loopId) { scanning = false; setStatus(st, "โหลดโมเดลไม่สำเร็จ: " + e.message + "\nตรวจสอบอินเทอร์เน็ตแล้วกด รีเฟรชข้อมูล", "bad"); } return; }
+  if (id !== loopId || !scanning) return;
+  setStatus(st, "กำลังเปิดกล้อง...");
+  try { if (!(await startCam($("#scanVideo"), scanFacing))) return; }
+  catch (e) { if (id === loopId) { scanning = false; setStatus(st, "เปิดกล้องไม่ได้: " + e.message, "bad"); } return; }
+  if (id !== loopId || !scanning) return;
   startGps();
   setStatus(st, READY);
-  loop();
+  loop(id);
 }
-function stopScan() { scanning = false; stopGps(); }
+function stopScan() { scanning = false; loopId++; liveReset(); stopGps(); }
 $("#btnReload").onclick = async () => { await loadData(); go(currentTabName()); };
 function currentTabName() { return ALL_TABS.find(t => !$("#tab-" + t).classList.contains("hidden")) || "scan"; }
 
@@ -1116,30 +1335,134 @@ function ownDistance(desc) {
   for (const d of myStudent._d) best = Math.min(best, faceapi.euclideanDistance(desc, d));
   return best;
 }
-async function loop() {
-  if (!scanning) return;
+/* ---------------- Liveness: ตรวจว่าเป็นคนจริง (กันสแกนด้วยรูปถ่าย/วิดีโอ) ----------------
+   หลังใบหน้าตรงกับบัญชี ระบบสุ่มคำสั่ง 2 ขั้น: หันหน้าซ้าย/ขวา (สุ่มทิศ) + กะพริบตา (สุ่มลำดับ)
+   วัดจากจุด landmark 68 จุดของ face-api: รูปถ่ายแบนจะไม่เปลี่ยนตำแหน่งจมูกเทียบขอบหน้าเมื่อเอียง และกะพริบตาไม่ได้
+   ผ่านแล้วต้องมองตรงให้ระบบยืนยันตัวตนซ้ำอีกรอบ (กันสลับคนกลางทาง) */
+const LIVENESS_ON = true;
+const LIVE_TIMEOUT = 10000;   // เวลาทำคำสั่งทั้งหมดต่อรอบ (มิลลิวินาที)
+const TURN_DELTA = 0.11;      // ระยะที่จมูกต้องขยับ (สัดส่วนความกว้างใบหน้า) จึงนับว่าหันแล้ว
+const LIVE_TXT = { turnL: "หันหน้าไปทางซ้าย ←", turnR: "หันหน้าไปทางขวา →", blink: "มองตรง แล้วกะพริบตา 1 ครั้ง" };
+let live = null, liveOk = false, liveOkAt = 0, liveTag = "", liveFails = [], liveLock = 0;
+const eyeEar = p => { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(p[1], p[5]) + d(p[2], p[4])) / (2 * d(p[0], p[3])); };
+function yawRatio(lm) {
+  const j = lm.getJawOutline(), n = lm.getNose();
+  const raw = (n[3].x - j[0].x) / (j[16].x - j[0].x);
+  return scanFacing === "user" ? 1 - raw : raw;   // กล้องหน้าแสดงภาพกลับด้านบนจอ ให้ซ้าย-ขวาตรงกับที่ผู้ใช้เห็น
+}
+function liveReset() { live = null; liveOk = false; liveTag = ""; }
+function liveStepInit() { Object.assign(live, { base: null, bs: [], maxEar: 0, frames: 0, closed: false, hold: 0 }); }
+function liveStart(st) {
+  const turn = Math.random() < .5 ? "turnL" : "turnR";
+  const steps = Math.random() < .5 ? [turn, "blink"] : ["blink", turn];
+  live = { steps, i: 0, t0: performance.now() }; liveStepInit();
+  setStatus(st, `ตรวจสอบว่าเป็นคนจริง (1/${steps.length})\n${LIVE_TXT[steps[0]]}`, "warn");
+}
+function liveFail(st, why) {
+  const now = Date.now(); live = null; streak = 0;
+  liveFails = liveFails.filter(t => now - t < 60000); liveFails.push(now);
+  if (liveFails.length >= 5) { liveLock = now + 30000; liveFails = []; setStatus(st, "ลองหลายครั้งเกินไป\nรอ 30 วินาทีแล้วลองใหม่", "bad"); }
+  else setStatus(st, why + "\nลองใหม่ มองตรงแล้วทำตามคำสั่ง", "bad");
+}
+// ประมวลผลหนึ่งเฟรมระหว่างตรวจ liveness คืนค่าระยะเว้นก่อนรอบถัดไป (ms)
+async function liveTick(v, st) {
+  if (performance.now() - live.t0 > LIVE_TIMEOUT) { liveFail(st, "หมดเวลา"); return 1500; }
+  const r = await withTimeout(faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks(), 8000, "detect-timeout");
+  if (!live || !r || r.detection.box.width < v.videoWidth * 0.18) return 40;
+  const lm = r.landmarks, step = live.steps[live.i];
+  let ok = false;
+  live.frames++;
+  if (step === "blink") {
+    const ear = (eyeEar(lm.getLeftEye()) + eyeEar(lm.getRightEye())) / 2;
+    live.maxEar = Math.max(live.maxEar, ear);
+    if (live.frames >= 4) {
+      if (ear < live.maxEar * 0.72) live.closed = true;
+      else if (live.closed && ear > live.maxEar * 0.85) ok = true;
+    }
+  } else {
+    const yaw = yawRatio(lm);
+    if (live.base == null) {
+      live.bs.push(yaw);
+      if (live.bs.length >= 3) { const m = live.bs.reduce((a, b) => a + b, 0) / live.bs.length; if (Math.abs(m - 0.5) <= 0.1) live.base = m; else live.bs = []; }
+    } else {
+      const dx = yaw - live.base, want = step === "turnR" ? dx : -dx;
+      live.hold = want >= TURN_DELTA ? live.hold + 1 : 0;
+      ok = live.hold >= 2;
+    }
+  }
+  if (ok) {
+    live.i++;
+    if (live.i >= live.steps.length) { liveTag = live.steps.join("+"); liveOk = true; liveOkAt = Date.now(); live = null; streak = 0; setStatus(st, "ผ่านแล้ว มองตรงเพื่อยืนยันตัวตน", "ok"); }
+    else { liveStepInit(); setStatus(st, `ตรวจสอบว่าเป็นคนจริง (${live.i + 1}/${live.steps.length})\n${LIVE_TXT[live.steps[live.i]]}`, "warn"); }
+  }
+  return 40;
+}
+
+// ตรวจใบหน้ารอบเดียว: ขั้นแรกตรวจแบบเบา (ไม่คำนวณ descriptor) ถ้าใบหน้าเล็กเกินไปให้ข้าม ลดภาระเครื่องบน iPhone
+async function detectOnce(v) {
+  const d = await faceapi.detectSingleFace(v, scanOpt);
+  if (!d) return null;
+  if (d.box.width < v.videoWidth * 0.18) return { small: true };
+  return (await faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks().withFaceDescriptor()) || null;
+}
+async function loop(id) {
+  if (!scanning || id !== loopId) return;
   const t0 = performance.now();
+  clkBump();
   const st = $("#scanStatus"), v = $("#scanVideo");
   { const auto = nowMin() >= outMin() ? "out" : "in"; if (auto !== scanMode && !busy) setScanMode(auto); }
-  if (!busy && !document.hidden && v.readyState >= 2 && v.videoWidth) {
+  let gap = 220;
+  if (liveOk && !busy && Date.now() - liveOkAt > 15000) { liveOk = false; liveTag = ""; }
+  if (!busy && !document.hidden && stream && v.readyState >= 2 && v.videoWidth) {
     try {
-      const det = await faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks().withFaceDescriptor();
-      if (!scanning) return;
-      if (!det) { streak = 0; setStatus(st, READY); if (tFace && performance.now() - lastSeen > 4000) { tFace = 0; misses = 0; } }
-      else {
-        lastSeen = performance.now(); if (!tFace) tFace = lastSeen;
-        const dist = ownDistance(det.descriptor);
-        if (dist < MATCH_THRESHOLD) {
-          streak++;
-          if (streak >= STREAK_NEEDED) { busy = true; await handleMatch(dist); streak = 0; busy = false; }
-          else setStatus(st, "กำลังยืนยันตัวตน...", "warn");
-        } else { streak = 0; misses++; setStatus(st, "ใบหน้าไม่ตรงกับบัญชีนี้", "bad"); }
+      if (live) {
+        gap = await liveTick(v, st);
+        if (!scanning || id !== loopId) return;
+        detStalls = 0;
+      } else {
+        const det = await withTimeout(detectOnce(v), 8000, "detect-timeout");
+        if (!scanning || id !== loopId) return;
+        detStalls = 0;
+        if (!det) { streak = 0; if (Date.now() < liveLock) setStatus(st, `รอสักครู่แล้วลองใหม่ (${Math.ceil((liveLock - Date.now()) / 1000)} วินาที)`, "bad"); else setStatus(st, READY); if (tFace && performance.now() - lastSeen > 4000) { tFace = 0; misses = 0; } }
+        else if (det.small) { streak = 0; setStatus(st, "เข้าใกล้กล้องอีกนิด", "warn"); }
+        else {
+          gap = 120;
+          lastSeen = performance.now(); if (!tFace) tFace = lastSeen;
+          const dist = ownDistance(det.descriptor);
+          if (dist < MATCH_THRESHOLD) {
+            streak++;
+            if (streak >= STREAK_NEEDED) {
+              if (LIVENESS_ON && !liveOk) {
+                if (Date.now() < liveLock) { streak = 0; setStatus(st, `ลองหลายครั้งเกินไป รออีก ${Math.ceil((liveLock - Date.now()) / 1000)} วินาที`, "bad"); }
+                else liveStart(st);
+              } else {
+                busy = true;
+                try { await handleMatch(dist); }
+                catch (e) { console.error(e); setStatus(st, "เกิดข้อผิดพลาด: " + e.message, "bad"); await sleep(2000); }
+                finally { if (id === loopId) { streak = 0; busy = false; liveOk = false; liveTag = ""; } }
+              }
+            }
+            else setStatus(st, liveOk ? "ผ่านแล้ว กำลังยืนยันตัวตน..." : "กำลังยืนยันตัวตน...", liveOk ? "ok" : "warn");
+          } else { streak = 0; misses++; setStatus(st, "ใบหน้าไม่ตรงกับบัญชีนี้", "bad"); }
+        }
       }
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      if (!scanning || id !== loopId) return;
+      if (e && e.message === "detect-timeout") {
+        // ตัวตรวจจับค้าง (มักเกิดจาก WebGL บน iOS หลุดตอนสลับแอป): เปิดกล้องใหม่ก่อน ถ้ายังค้างให้โหลดหน้าใหม่ 1 ครั้ง
+        detStalls++; gap = 1500; live = null;
+        if (detStalls === 1) restartCam("ระบบตรวจจับค้าง");
+        else {
+          let again = false; try { again = Date.now() - (+sessionStorage.getItem("scanFixReload") || 0) < 90000; sessionStorage.setItem("scanFixReload", String(Date.now())); } catch (e2) { }
+          if (!again) { setStatus(st, "ระบบตรวจจับค้าง กำลังโหลดหน้าใหม่...", "warn"); setTimeout(() => location.reload(), 600); return; }
+          setStatus(st, "ระบบตรวจจับค้าง\nปิดแอปแล้วเปิดใหม่อีกครั้ง", "bad");
+        }
+      } else console.error(e);
+    }
   }
-  // ถ่วงเวลาให้ครบรอบละ ~120 มิลลิวินาที (เร็วกว่าเดิม 350) แต่ไม่ให้เครื่องช้าค้าง
+  // เว้นจังหวะให้ UI หายใจ: เจอใบหน้าเร็วขึ้น ไม่เจอช้าลงเพื่อลดความร้อนของเครื่อง
   const spent = performance.now() - t0;
-  setTimeout(loop, document.hidden ? 500 : Math.max(10, 120 - spent));
+  setTimeout(() => loop(id), document.hidden ? 500 : Math.max(30, gap - spent));
 }
 // ส่งสำเนาไป Google Sheets ผ่าน Apps Script (ไม่รอผล ไม่กระทบการบันทึกหลักที่ Firebase)
 function sheetLog(name, pos) {
@@ -1190,25 +1513,50 @@ async function handleMatch(dist) {
     if (String(pos.lat).split(".")[1]?.length <= 4 && String(pos.lng).split(".")[1]?.length <= 4) flags.push("round");
     if (pos.fix && Math.abs(pos.t - pos.fix) > 30000) flags.push("stale");
   }
-  const date = todayStr();
-  const ref = doc(db, out ? "checkouts" : "scans", `${date}_${s.studentId}`);
+  const offNow = !navigator.onLine;
+  const date = offNow ? bkkDate(nowSrv()) : todayStr();
+  const coll = out ? "checkouts" : "scans", id = `${date}_${s.studentId}`;
+  const ref = doc(db, coll, id);
+  const label = `${name} (${lr(s)}, ${s.studentId})${out ? " - กลับบ้าน" : ""}`;
   try {
-    const ex = await getDoc(ref);
-    if (ex.exists()) {
-      const t = ex.data().ts?.toDate?.();
-      setStatus(st, `${name}\n${out ? "สแกนกลับบ้านแล้วเมื่อ" : "สแกนแล้วเมื่อ"} ${t ? timeTH(t) : "-"}`, "warn");
+    let useOffline = offNow, exists = false, exTime = null;
+    if (!useOffline) {
+      try { const ex = await withTimeout(getDoc(ref), 7000, "net-timeout"); if (ex.exists()) { exists = true; exTime = ex.data().ts?.toDate?.() || null; } }
+      catch (e) { useOffline = true; }   // เน็ตช้า/หลุด: บันทึกในเครื่องก่อน แล้วส่งทีหลัง
+    }
+    if (useOffline && !exists) { const dn = doneGet(coll, id); if (dn) { exists = true; exTime = new Date(dn); } }
+    if (exists) {
+      setStatus(st, `${name}\n${out ? "สแกนกลับบ้านแล้วเมื่อ" : "สแกนแล้วเมื่อ"} ${exTime ? timeTH(exTime) : "-"}`, "warn");
     } else {
       if (!(await askConfirm(s, dist, out))) { setStatus(st, "ยกเลิกการสแกน", "warn"); await sleep(2000); if (scanning) setStatus(st, READY); return; }
-      if (!navigator.onLine) { setStatus(st, "ออฟไลน์ ไม่สามารถบันทึกได้ ลองใหม่เมื่อมีอินเทอร์เน็ต", "bad"); await sleep(2500); if (scanning) setStatus(st, READY); return; }
-      await setDoc(ref, {
+      const base = {
         studentId: s.studentId, firstName: s.firstName, lastName: s.lastName, level: s.level, room: s.room, email: mail, kind: kindOf(s),
-        date, ts: serverTimestamp(), zone: zoneName,
+        date, zone: zoneName,
         lat: pos?.lat ?? null, lng: pos?.lng ?? null, accuracy: pos ? Math.round(pos.acc) : null,
         confidence: +(1 - dist).toFixed(3), by: me.uid,
-        devTs: Date.now(), flags: flags.join(","), scanMs, miss: missN
-      });
-      sheetLog(`${name} (${lr(s)}, ${s.studentId})${out ? " - กลับบ้าน" : ""}`, pos);
-      setStatus(st, `${name}\n${lr(s)} ${out ? "กลับบ้านแล้ว" : "เข้าโรงเรียนแล้ว"}`, "ok");
+        scanMs, miss: missN, live: liveTag || (LIVENESS_ON ? "" : "off")
+      };
+      let saved = false;
+      if (!useOffline && navigator.onLine) {
+        try {
+          await withTimeout(setDoc(ref, { ...base, ts: serverTimestamp(), devTs: Date.now(), flags: flags.join(",") }), 8000, "net-timeout");
+          saved = true;
+        } catch (e) {
+          if (!(e && (e.message === "net-timeout" || e.code === "unavailable" || /offline|network/i.test(String(e.message))))) throw e;
+        }
+      }
+      if (saved) {
+        doneSet(coll, id, Date.now()); sheetLog(label, pos);
+        setStatus(st, `${name}\n${lr(s)} ${out ? "กลับบ้านแล้ว" : "เข้าโรงเรียนแล้ว"}`, "ok");
+        syncQueue();
+      } else {
+        const tsOff = nowSrv(), offFlags = [...flags, "offline"]; if (clkBack()) offFlags.push("clockback");
+        const q = lsGet(Q_KEY, []);
+        q.push({ coll, id, mail, at: Date.now(), sheet: { name: label, pos }, data: { ...base, offline: true, devTs: tsOff, flags: offFlags.join(",") } });
+        if (!lsSet(Q_KEY, q)) throw new Error("เครื่องไม่อนุญาตให้เก็บข้อมูลในเครื่อง บันทึกไม่ได้");
+        doneSet(coll, id, tsOff); updQueueUI();
+        setStatus(st, `${name}\n${lr(s)} ${out ? "กลับบ้าน" : "เข้าโรงเรียน"}\nบันทึกในเครื่องแล้ว (ออฟไลน์) จะส่งขึ้นระบบอัตโนมัติเมื่อมีอินเทอร์เน็ต`, "ok");
+      }
     }
   } catch (e) { setStatus(st, "บันทึกไม่สำเร็จ: " + e.message, "bad"); }
   await sleep(3500);
@@ -2083,7 +2431,20 @@ addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferredInsta
 addEventListener("appinstalled", () => show($("#btnInstall"), false));
 $("#btnInstall").onclick = async () => { if (!deferredInstall) return; deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch (e) { } deferredInstall = null; show($("#btnInstall"), false); };
 if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone) show($("#iosHint"), true);
-if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => { });
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register("sw.js").then(reg => {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => { }); });
+  }).catch(() => { });
+  // เมื่อ service worker พร้อม: โหลดไลบรารี/โมเดลที่หน้านี้ใช้อยู่ซ้ำผ่าน SW หนึ่งครั้ง เพื่อให้ถูกเก็บแคชไว้ใช้ตอนออฟไลน์
+  navigator.serviceWorker.ready.then(async () => {
+    if (!navigator.onLine || lsGet("warm_v3", 0)) return;
+    const hosts = ["cdn.jsdelivr.net", "www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"];
+    const urls = [...new Set(performance.getEntriesByType("resource").map(r => r.name).filter(u => { try { return hosts.includes(new URL(u).host); } catch (e) { return false; } }))];
+    let ok = 0;
+    for (const u of urls) { try { const r = await fetch(u); if (r.ok) ok++; } catch (e) { } }
+    if (ok) lsSet("warm_v3", 1);
+  });
+}
 
 /* ---------------- ผู้ดูแล (เพิ่ม/ลบแอดมิน) ---------------- */
 async function loadUsers() {
@@ -2132,7 +2493,7 @@ async function loadLogs() {
   show($("#mask"), false);
   renderLogs();
 }
-const FLAGS = { acc0: "ความแม่นยำผิดปกติ", round: "พิกัดกลมผิดปกติ", stale: "ตำแหน่งเก่า" };
+const FLAGS = { acc0: "ความแม่นยำผิดปกติ", round: "พิกัดกลมผิดปกติ", stale: "ตำแหน่งเก่า", offline: "สแกนออฟไลน์", clockback: "นาฬิกาเครื่องย้อนหลัง" };
 const flagTxt = r => { const f = String(r.flags || "").split(",").filter(Boolean).map(x => FLAGS[x] || x); return f.length ? `<span class="chip warn">${esc(f.join(", "))}</span>` : '<span class="muted">ปกติ</span>'; };
 function renderLogs() {
   const present = new Set(logRows.map(r => r.studentId));
