@@ -1340,9 +1340,10 @@ function ownDistance(desc) {
    วัดจากจุด landmark 68 จุดของ face-api: รูปถ่ายแบนจะไม่เปลี่ยนตำแหน่งจมูกเทียบขอบหน้าเมื่อเอียง และกะพริบตาไม่ได้
    ผ่านแล้วต้องมองตรงให้ระบบยืนยันตัวตนซ้ำอีกรอบ (กันสลับคนกลางทาง) */
 const LIVENESS_ON = true;
-const LIVE_TIMEOUT = 10000;   // เวลาทำคำสั่งทั้งหมดต่อรอบ (มิลลิวินาที)
+const LIVE_TIMEOUT = 12000;   // เวลาต่อหนึ่งคำสั่ง (มิลลิวินาที)
+const LIVE_DEBUG = /livedebug/.test(location.hash);   // เปิดหน้าด้วย #livedebug เพื่อดูค่าที่วัดได้ (ใช้ปรับค่า)
 const TURN_DELTA = 0.11;      // ระยะที่จมูกต้องขยับ (สัดส่วนความกว้างใบหน้า) จึงนับว่าหันแล้ว
-const LIVE_TXT = { turnL: "หันหน้าไปทางซ้าย ←", turnR: "หันหน้าไปทางขวา →", blink: "มองตรง แล้วกะพริบตา 1 ครั้ง" };
+const LIVE_TXT = { turnL: "หันหน้าไปทางซ้าย ←", turnR: "หันหน้าไปทางขวา →", blink: "มองตรง แล้วหลับตา-ลืมตา 1 ครั้ง (กะพริบตา)" };
 let live = null, liveOk = false, liveOkAt = 0, liveTag = "", liveFails = [], liveLock = 0;
 const eyeEar = p => { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(p[1], p[5]) + d(p[2], p[4])) / (2 * d(p[0], p[3])); };
 function yawRatio(lm) {
@@ -1350,16 +1351,78 @@ function yawRatio(lm) {
   const raw = (n[3].x - j[0].x) / (j[16].x - j[0].x);
   return scanFacing === "user" ? 1 - raw : raw;   // กล้องหน้าแสดงภาพกลับด้านบนจอ ให้ซ้าย-ขวาตรงกับที่ผู้ใช้เห็น
 }
-function liveReset() { live = null; liveOk = false; liveTag = ""; }
-function liveStepInit() { Object.assign(live, { base: null, bs: [], maxEar: 0, frames: 0, closed: false, hold: 0 }); }
+function liveReset() { live = null; liveOk = false; liveTag = ""; liveSamplerStop(); }
+const liveText = () => `ตรวจสอบว่าเป็นคนจริง (${live.i + 1}/${live.steps.length})\n${LIVE_TXT[live.steps[live.i]]}`;
+
+/* ตรวจกะพริบตา: โมเดล landmark ของ face-api แทบไม่ขยับจุดขอบตาเมื่อหลับตา (วัดจากภาพจริง EAR ตาเปิด 0.296 / หลับ 0.276)
+   จึงไม่ใช้ EAR แต่ใช้ "ก้อนมืดของตาดำ" ในกรอบดวงตาแทน: ตาเปิดเห็นตาดำเป็นก้อนมืด ตาหลับเหลือแต่เส้นขนตาบาง ๆ
+   - ใช้ตำแหน่งตาจาก landmark (ตำแหน่งแม่น) แล้วสุ่มพิกเซลถี่ ~30 ครั้ง/วินาที แยกจากรอบตรวจใบหน้าที่ช้ากว่าการกะพริบ
+   - ค่าปรับตามความสว่างผิวรอบตา (เกณฑ์ = 50% ของค่ากลาง) และเทียบกับค่าตอนตาเปิดของคนนั้นเอง */
+let liveTimer = 0;
+const eyeCv = document.createElement("canvas"); eyeCv.width = 96; eyeCv.height = 58;
+const eyeCx = eyeCv.getContext("2d", { willReadFrequently: true });
+const eyeBox = pts => { const xs = pts.map(p => p.x), ys = pts.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs); return { cx: (x0 + x1) / 2, cy: (Math.min(...ys) + Math.max(...ys)) / 2, w: x1 - x0 }; };
+const medianOf = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+function irisFrac(video, e) {
+  if (!e || !(e.w > 6)) return null;
+  const sw = e.w, sh = e.w * 0.62;
+  try { eyeCx.drawImage(video, e.cx - sw / 2, e.cy - sh / 2, sw, sh, 0, 0, 96, 58); } catch (err) { return null; }
+  const px = eyeCx.getImageData(0, 0, 96, 58).data, g = new Float32Array(48 * 29);
+  for (let y = 0; y < 29; y++) for (let x = 0; x < 48; x++) {
+    let t = 0;
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const i = ((y * 2 + dy) * 96 + x * 2 + dx) * 4; t += .299 * px[i] + .587 * px[i + 1] + .114 * px[i + 2]; }
+    g[y * 48 + x] = t / 4;
+  }
+  const med = Float32Array.from(g).sort()[g.length >> 1];
+  if (med < 20) return null;   // มืดเกินกว่าจะวัด
+  const thr = med * 0.5, m = new Uint8Array(g.length);
+  for (let i = 0; i < g.length; i++) m[i] = g[i] < thr ? 1 : 0;
+  let c = 0;
+  for (let y = 1; y < 28; y++) for (let x = 1; x < 47; x++) {   // กัดขอบ 3x3: ตัดเส้นขนตาที่บางทิ้ง เหลือเฉพาะก้อนตาดำ
+    const i = y * 48 + x;
+    if (m[i] && m[i - 1] && m[i + 1] && m[i - 48] && m[i + 48] && m[i - 49] && m[i - 47] && m[i + 47] && m[i + 49]) c++;
+  }
+  return c / (48 * 29);
+}
+function liveSamplerStop() { if (liveTimer) clearInterval(liveTimer); liveTimer = 0; }
+function liveSampler(video) {
+  const L = live;
+  if (!L || L.steps[L.i] !== "blink" || L.blinkDone) return liveSamplerStop();
+  const e = L.eyes, v = video || $("#scanVideo");
+  if (!e || performance.now() - e.t > 700 || !v.videoWidth) return;   // ยังไม่มีตำแหน่งตาที่สดพอ
+  const fr = { L: irisFrac(v, e.L), R: irisFrac(v, e.R) }, rs = [];
+  L.n++;
+  if (fr.L == null && fr.R == null) { if (++L.nul >= 15) L.noIris = true; return; }   // มืดเกินไปจนวัดไม่ได้
+  L.nul = 0;
+  let evald = 0;
+  for (const k of ["L", "R"]) {
+    const f = fr[k], h = L.h[k]; if (f == null) continue;
+    if (h.length < 6) { h.push(f); continue; }                      // เก็บค่าตอนตาเปิดเป็นฐานก่อน
+    evald++;
+    const base = medianOf(h);
+    if (base < 0.03) continue;                                       // ตาดำมองไม่เห็นชัด (แสงน้อย/เงา) ใช้ตานี้ไม่ได้
+    const r = f / base; rs.push(r);
+    if (!L.closed && r > 0.65) { h.push(f); if (h.length > 20) h.shift(); }
+  }
+  if (!rs.length) { if (evald && ++L.bad >= 10) L.noIris = true; return; }   // ตาดำมองไม่เห็นต่อเนื่อง: ให้ไปใช้คำสั่งหันหน้าแทน
+  L.bad = 0;
+  const r = rs.reduce((a, b) => a + b, 0) / rs.length; L.r = r;
+  if (r < 0.45) { L.low++; if (L.low >= 2 || r < 0.25) L.closed = true; }
+  else { L.low = 0; if (L.closed && r > 0.7) { L.blinkDone = true; liveSamplerStop(); } }
+}
+function liveStepInit() {
+  liveSamplerStop();
+  Object.assign(live, { t0: performance.now(), base: null, bs: [], frames: 0, hold: 0, h: { L: [], R: [] }, low: 0, closed: false, blinkDone: false, noIris: false, n: 0, r: null, nul: 0, bad: 0 });
+  if (live.steps[live.i] === "blink") liveTimer = setInterval(() => liveSampler(), 33);
+}
 function liveStart(st) {
   const turn = Math.random() < .5 ? "turnL" : "turnR";
   const steps = Math.random() < .5 ? [turn, "blink"] : ["blink", turn];
-  live = { steps, i: 0, t0: performance.now() }; liveStepInit();
-  setStatus(st, `ตรวจสอบว่าเป็นคนจริง (1/${steps.length})\n${LIVE_TXT[steps[0]]}`, "warn");
+  live = { steps, i: 0, eyes: null }; liveStepInit();
+  setStatus(st, liveText(), "warn");
 }
 function liveFail(st, why) {
-  const now = Date.now(); live = null; streak = 0;
+  const now = Date.now(); liveSamplerStop(); live = null; streak = 0;
   liveFails = liveFails.filter(t => now - t < 60000); liveFails.push(now);
   if (liveFails.length >= 5) { liveLock = now + 30000; liveFails = []; setStatus(st, "ลองหลายครั้งเกินไป\nรอ 30 วินาทีแล้วลองใหม่", "bad"); }
   else setStatus(st, why + "\nลองใหม่ มองตรงแล้วทำตามคำสั่ง", "bad");
@@ -1370,14 +1433,16 @@ async function liveTick(v, st) {
   const r = await withTimeout(faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks(), 8000, "detect-timeout");
   if (!live || !r || r.detection.box.width < v.videoWidth * 0.18) return 40;
   const lm = r.landmarks, step = live.steps[live.i];
+  live.eyes = { L: eyeBox(lm.getLeftEye()), R: eyeBox(lm.getRightEye()), t: performance.now() };
   let ok = false;
   live.frames++;
   if (step === "blink") {
-    const ear = (eyeEar(lm.getLeftEye()) + eyeEar(lm.getRightEye())) / 2;
-    live.maxEar = Math.max(live.maxEar, ear);
-    if (live.frames >= 4) {
-      if (ear < live.maxEar * 0.72) live.closed = true;
-      else if (live.closed && ear > live.maxEar * 0.85) ok = true;
+    if (live.blinkDone) ok = true;
+    else if (live.noIris) {
+      // วัดตาดำไม่ได้ (แสงน้อย/ตาถูกบัง): เปลี่ยนเป็นให้หันหน้าอีกทิศแทน ไม่ให้ผู้ใช้ติดค้าง
+      const other = live.steps.find((x, i) => i !== live.i && x.startsWith("turn"));
+      live.steps[live.i] = other === "turnL" ? "turnR" : "turnL";
+      liveStepInit(); setStatus(st, liveText(), "warn"); return 40;
     }
   } else {
     const yaw = yawRatio(lm);
@@ -1392,9 +1457,9 @@ async function liveTick(v, st) {
   }
   if (ok) {
     live.i++;
-    if (live.i >= live.steps.length) { liveTag = live.steps.join("+"); liveOk = true; liveOkAt = Date.now(); live = null; streak = 0; setStatus(st, "ผ่านแล้ว มองตรงเพื่อยืนยันตัวตน", "ok"); }
-    else { liveStepInit(); setStatus(st, `ตรวจสอบว่าเป็นคนจริง (${live.i + 1}/${live.steps.length})\n${LIVE_TXT[live.steps[live.i]]}`, "warn"); }
-  }
+    if (live.i >= live.steps.length) { liveTag = live.steps.join("+"); liveOk = true; liveOkAt = Date.now(); liveSamplerStop(); live = null; streak = 0; setStatus(st, "ผ่านแล้ว มองตรงเพื่อยืนยันตัวตน", "ok"); }
+    else { liveStepInit(); setStatus(st, liveText(), "warn"); }
+  } else if (LIVE_DEBUG && live) setStatus(st, liveText() + `\n[debug] r=${live.r == null ? "-" : live.r.toFixed(2)} n=${live.n} closed=${live.closed ? 1 : 0}`, "warn");
   return 40;
 }
 
