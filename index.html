@@ -114,6 +114,8 @@ nav button.active{color:var(--pri);background:linear-gradient(180deg,rgba(255,25
 
 .video-wrap{position:relative;max-width:540px;margin:0 auto;background:#000;border-radius:26px;overflow:hidden;aspect-ratio:4/3;border:1px solid var(--line);box-shadow:0 18px 44px rgba(0,0,0,.4)}
 video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+.mesh{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform:scaleX(-1);transition:opacity .25s}
+
 video.back{transform:none}
 .rg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
 .guided .rg{display:block}
@@ -1171,6 +1173,71 @@ function getStream(constraints, ms) {
 }
 let camGen = 0, camVideo = null, camFacing = "user", camWatch = 0, camRestarting = false, camRestartLog = [];
 // คืน true เมื่อกล้องพร้อม, false เมื่อถูกยกเลิกกลางทาง (เช่น ผู้ใช้เปลี่ยนหน้า)
+
+/* ---------- AI face mesh overlay: วาดตาข่ายจุดบนใบหน้าแบบสแกน 3 มิติ (ใช้ landmark 68 จุดของโมเดล + จุดเสริมหน้าผาก) ---------- */
+const MESH = { topo: null, t0: performance.now() };
+function meshCanvas(v) {
+  const w = v.parentElement; let c = w.querySelector("canvas.mesh");
+  if (!c) { c = document.createElement("canvas"); c.className = "mesh"; w.insertBefore(c, v.nextSibling); }
+  const W = w.clientWidth, H = w.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  return c;
+}
+function meshPts(lm) {
+  const p = lm.positions.map(q => ({ x: q.x, y: q.y })), chin = p[8];
+  const bx = (p[17].x + p[26].x) / 2, by = (p[17].y + p[26].y) / 2;
+  let ux = bx - chin.x, uy = by - chin.y; const fh = Math.hypot(ux, uy) || 1; ux /= fh; uy /= fh;
+  for (const k of [0.2, 0.4]) for (let i = 17; i <= 26; i++) p.push({ x: p[i].x + ux * fh * k, y: p[i].y + uy * fh * k });
+  return p;
+}
+function meshTopo(p) {                                    // Delaunay (Bowyer-Watson) คำนวณครั้งเดียวแล้วจำโครงสร้าง
+  const n = p.length, P = p.map(q => [q.x, q.y]);
+  let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9; for (const [x, y] of P) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); }
+  const d = Math.max(maxx - minx, maxy - miny) * 20, mx = (minx + maxx) / 2, my = (miny + maxy) / 2;
+  P.push([mx - d, my - d], [mx, my + d], [mx + d, my - d]);
+  const circ = (a, b, c) => { const A = P[a], B = P[b], C = P[c], D = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1])); if (!D) return null; const ux = ((A[0] ** 2 + A[1] ** 2) * (B[1] - C[1]) + (B[0] ** 2 + B[1] ** 2) * (C[1] - A[1]) + (C[0] ** 2 + C[1] ** 2) * (A[1] - B[1])) / D, uy = ((A[0] ** 2 + A[1] ** 2) * (C[0] - B[0]) + (B[0] ** 2 + B[1] ** 2) * (A[0] - C[0]) + (C[0] ** 2 + C[1] ** 2) * (B[0] - A[0])) / D; return { x: ux, y: uy, r2: (A[0] - ux) ** 2 + (A[1] - uy) ** 2 }; };
+  let tris = [{ v: [n, n + 1, n + 2], c: circ(n, n + 1, n + 2) }];
+  for (let i = 0; i < n; i++) {
+    const bad = [], keep = [];
+    for (const t of tris) ((P[i][0] - t.c.x) ** 2 + (P[i][1] - t.c.y) ** 2 < t.c.r2 ? bad : keep).push(t);
+    const edges = new Map();
+    for (const t of bad) for (let k = 0; k < 3; k++) { const a = t.v[k], b = t.v[(k + 1) % 3], key = a < b ? a + "_" + b : b + "_" + a; edges.set(key, edges.has(key) ? null : [a, b]); }
+    tris = keep; for (const e of edges.values()) if (e) { const c = circ(e[0], e[1], i); if (c) tris.push({ v: [e[0], e[1], i], c }); }
+  }
+  const fw = maxx - minx, out = [];
+  for (const t of tris) {
+    if (t.v.some(i => i >= n)) continue;
+    const L = Math.max(...[0, 1, 2].map(k => { const a = P[t.v[k]], b = P[t.v[(k + 1) % 3]]; return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+    if (L < fw * 0.5) out.push(t.v);
+  }
+  const es = new Set(); for (const t of out) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; es.add(a < b ? a + "_" + b : b + "_" + a); }
+  return { tris: out, edges: [...es].map(k => k.split("_").map(Number)) };
+}
+function meshDraw(v, lm, tone) {
+  try {
+    const c = meshCanvas(v), g = c.getContext("2d"), W = c.width, H = c.height;
+    g.clearRect(0, 0, W, H); c.style.opacity = 1;
+    if (!lm || !v.videoWidth) return;
+    const p = meshPts(lm); if (!MESH.topo) MESH.topo = meshTopo(p);
+    const sc = Math.max(W / v.videoWidth, H / v.videoHeight), ox = (W - v.videoWidth * sc) / 2, oy = (H - v.videoHeight * sc) / 2;
+    const q = p.map(a => ({ x: a.x * sc + ox, y: a.y * sc + oy }));
+    const col = tone === "ok" ? "52,211,153" : tone === "warn" ? "251,191,36" : "140,220,255", dpr = W / (c.parentElement.clientWidth || W);
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const a of q) { x0 = Math.min(x0, a.x); x1 = Math.max(x1, a.x); y0 = Math.min(y0, a.y); y1 = Math.max(y1, a.y); }
+    const ph = ((performance.now() - MESH.t0) % 1800) / 1800, sy = y0 + (y1 - y0) * ph;   // แถบสแกนวิ่งขึ้นลงตามใบหน้า
+    g.lineWidth = 0.6 * dpr; g.strokeStyle = `rgba(${col},.16)`; g.beginPath();
+    for (const [a, b] of MESH.topo.edges) { g.moveTo(q[a].x, q[a].y); g.lineTo(q[b].x, q[b].y); }
+    g.stroke();
+    const r = 1.3 * dpr, dot = (x, y) => { const near = Math.max(0, 1 - Math.abs(y - sy) / (28 * dpr)); g.fillStyle = `rgba(${col},${0.55 + near * 0.45})`; g.beginPath(); g.arc(x, y, r * (1 + near * 0.9), 0, 6.283); g.fill(); };
+    g.shadowColor = `rgba(${col},.9)`; g.shadowBlur = 4 * dpr;
+    for (const a of q) dot(a.x, a.y);
+    for (const [a, b] of MESH.topo.edges) dot((q[a].x + q[b].x) / 2, (q[a].y + q[b].y) / 2);
+    for (const t of MESH.topo.tris) dot((q[t[0]].x + q[t[1]].x + q[t[2]].x) / 3, (q[t[0]].y + q[t[1]].y + q[t[2]].y) / 3);
+    g.shadowBlur = 0;
+    const gr = g.createLinearGradient(0, sy - 14 * dpr, 0, sy + 14 * dpr); gr.addColorStop(0, `rgba(${col},0)`); gr.addColorStop(.5, `rgba(${col},.35)`); gr.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = gr; g.fillRect(x0 - 10 * dpr, sy - 14 * dpr, x1 - x0 + 20 * dpr, 28 * dpr);
+  } catch (e) { }
+}
+function meshClear(v) { try { const c = v.parentElement.querySelector("canvas.mesh"); if (c) c.getContext("2d").clearRect(0, 0, c.width, c.height); } catch (e) { } }
 async function startCam(video, facing = "user") {
   stopCam();
   const gen = ++camGen;
@@ -1198,6 +1265,7 @@ async function startCam(video, facing = "user") {
   return true;
 }
 function stopCam() {
+  document.querySelectorAll("canvas.mesh").forEach(c => c.getContext("2d").clearRect(0, 0, c.width, c.height));
   camGen++; clearInterval(camWatch); camWatch = 0;
   const s = stream; stream = null;
   if (s) s.getTracks().forEach(t => { t.onended = null; try { t.stop(); } catch (e) { } });
@@ -1357,9 +1425,11 @@ function ownDistance(desc) {
 const LIVENESS_ON = true;
 const LIVE_TIMEOUT = 12000;   // เวลาต่อหนึ่งคำสั่ง (มิลลิวินาที)
 const LIVE_DEBUG = /livedebug/.test(location.hash);   // เปิดหน้าด้วย #livedebug เพื่อดูค่าที่วัดได้ (ใช้ปรับค่า)
+const LIVE_MATCH = MATCH_THRESHOLD + 0.15;   // ระหว่างตรวจ ใบหน้าที่หันอยู่ยอมให้คลาดเคลื่อนได้มากกว่าตอนมองตรง
+const LIVE_GAP = 1500;                       // ใบหน้าหายเกินเวลานี้ระหว่างตรวจ = ล้มเหลว
 const TURN_DELTA = 0.11;      // ระยะที่จมูกต้องขยับ (สัดส่วนความกว้างใบหน้า) จึงนับว่าหันแล้ว
 const LIVE_TXT = { turnL: "หันหน้าไปทางซ้าย ←", turnR: "หันหน้าไปทางขวา →", blink: "มองตรง แล้วหลับตา-ลืมตา 1 ครั้ง (กะพริบตา)" };
-let live = null, liveOk = false, liveOkAt = 0, liveTag = "", liveFails = [], liveLock = 0;
+let faceSeenAt = 0, live = null, liveOk = false, liveOkAt = 0, liveTag = "", liveFails = [], liveLock = 0;
 const eyeEar = p => { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(p[1], p[5]) + d(p[2], p[4])) / (2 * d(p[0], p[3])); };
 function yawRatio(lm) {
   const j = lm.getJawOutline(), n = lm.getNose();
@@ -1399,13 +1469,48 @@ function irisFrac(video, e) {
   }
   return c / (48 * 29);
 }
+/* ติดตามการขยับของภาพ: ภาพที่ขยับ (มือสั่นขณะถือรูป/จอโทรศัพท์) จะทำให้กรอบตาเดิมหลุดจากตาดำ ซึ่งเคยถูกนับเป็นการกะพริบ
+   จึงเทียบภาพปัจจุบันกับภาพตอนที่ landmark ถูกคำนวณ เพื่อหาระยะที่ภาพเลื่อน แล้วเลื่อนกรอบตาตามไปด้วย
+   ถ้าตามไม่ทัน (ขยับแรงหรือภาพเปลี่ยนมาก) จะไม่นับสัญญาณนั้นเป็นการกะพริบ */
+const TRK_N = 64, TRK_S = 7;
+const trkCv = document.createElement("canvas"); trkCv.width = trkCv.height = TRK_N;
+const trkCx = trkCv.getContext("2d", { willReadFrequently: true });
+function trkGray(video, r) {
+  try { trkCx.drawImage(video, r.x0, r.y0, r.w, r.h, 0, 0, TRK_N, TRK_N); } catch (e) { return null; }
+  const d = trkCx.getImageData(0, 0, TRK_N, TRK_N).data, g = new Float32Array(TRK_N * TRK_N);
+  for (let i = 0; i < g.length; i++) g[i] = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2];
+  return g;
+}
+function grabRef(video, box) {
+  if (!box) return null;
+  const w = box.width * 1.3, h = box.height * 1.3, r = { x0: box.x + box.width / 2 - w / 2, y0: box.y + box.height / 2 - h / 2, w, h };
+  r.g = trkGray(video, r); return r.g ? r : null;
+}
+function shiftOf(video, ref) {
+  const C = trkGray(video, ref), R = ref.g;
+  if (!C) return { ok: false };
+  const S = TRK_S, n = TRK_N - 2 * S;
+  let best = Infinity, bdx = 0, bdy = 0, mean = 0;
+  for (let y = S; y < TRK_N - S; y++) for (let x = S; x < TRK_N - S; x++) mean += R[y * TRK_N + x];
+  mean /= n * n;
+  for (let dy = -S; dy <= S; dy++) for (let dx = -S; dx <= S; dx++) {
+    let sad = 0;
+    for (let y = S; y < TRK_N - S; y += 2) { const ro = y * TRK_N, co = (y + dy) * TRK_N + dx; for (let x = S; x < TRK_N - S; x += 2) sad += Math.abs(R[ro + x] - C[co + x]); }
+    if (sad < best) { best = sad; bdx = dx; bdy = dy; }
+  }
+  const nsad = best / ((n / 2) * (n / 2) * Math.max(mean, 1));
+  return { ok: nsad < 0.15 && Math.abs(bdx) < S && Math.abs(bdy) < S, dx: bdx * ref.w / TRK_N, dy: bdy * ref.h / TRK_N, nsad };
+}
 function liveSamplerStop() { if (liveTimer) clearInterval(liveTimer); liveTimer = 0; }
 function liveSampler(video) {
   const L = live;
   if (!L || L.steps[L.i] !== "blink" || L.blinkDone) return liveSamplerStop();
   const e = L.eyes, v = video || $("#scanVideo");
-  if (!e || performance.now() - e.t > 700 || !v.videoWidth) return;   // ยังไม่มีตำแหน่งตาที่สดพอ
-  const fr = { L: irisFrac(v, e.L), R: irisFrac(v, e.R) }, rs = [];
+  if (!e || !L.ref || performance.now() - e.t > 900 || !v.videoWidth) return;   // ยังไม่มีตำแหน่งตาที่สดพอ
+  const sh = shiftOf(v, L.ref);
+  if (!sh.ok) { L.low = 0; L.closed = false; L.lost++; return; }   // ภาพขยับจนตามไม่ทัน: ไม่นับเป็นกะพริบ
+  const eyes = { L: { ...e.L, cx: e.L.cx + sh.dx, cy: e.L.cy + sh.dy }, R: { ...e.R, cx: e.R.cx + sh.dx, cy: e.R.cy + sh.dy } };
+  const fr = { L: irisFrac(v, eyes.L), R: irisFrac(v, eyes.R) }, rs = [];
   L.n++;
   if (fr.L == null && fr.R == null) { if (++L.nul >= 15) L.noIris = true; return; }   // มืดเกินไปจนวัดไม่ได้
   L.nul = 0;
@@ -1427,13 +1532,13 @@ function liveSampler(video) {
 }
 function liveStepInit() {
   liveSamplerStop();
-  Object.assign(live, { t0: performance.now(), base: null, bs: [], frames: 0, hold: 0, h: { L: [], R: [] }, low: 0, closed: false, blinkDone: false, noIris: false, n: 0, r: null, nul: 0, bad: 0 });
+  Object.assign(live, { t0: performance.now(), base: null, bs: [], frames: 0, hold: 0, h: { L: [], R: [] }, low: 0, closed: false, blinkDone: false, noIris: false, n: 0, r: null, nul: 0, bad: 0, lost: 0 });
   if (live.steps[live.i] === "blink") liveTimer = setInterval(() => liveSampler(), 33);
 }
-function liveStart(st) {
+function liveStart(st, box) {
   const turn = Math.random() < .5 ? "turnL" : "turnR";
   const steps = Math.random() < .5 ? [turn, "blink"] : ["blink", turn];
-  live = { steps, i: 0, eyes: null }; liveStepInit();
+  live = { steps, i: 0, eyes: null, ref: null, lastBox: box || null, lastFace: performance.now(), idOk: 0, idBad: 0, badRun: 0 }; liveStepInit();
   setStatus(st, liveText(), "warn");
 }
 function liveFail(st, why) {
@@ -1445,10 +1550,22 @@ function liveFail(st, why) {
 // ประมวลผลหนึ่งเฟรมระหว่างตรวจ liveness คืนค่าระยะเว้นก่อนรอบถัดไป (ms)
 async function liveTick(v, st) {
   if (performance.now() - live.t0 > LIVE_TIMEOUT) { liveFail(st, "หมดเวลา"); return 1500; }
-  const r = await withTimeout(faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks(), 8000, "detect-timeout");
-  if (!live || !r || r.detection.box.width < v.videoWidth * 0.18) return 40;
+  const pend = grabRef(v, live.lastBox);   // ภาพอ้างอิงสำหรับตามการขยับ เก็บก่อนเริ่มตรวจเฟรมนี้
+  const r = await withTimeout(faceapi.detectSingleFace(v, scanOpt).withFaceLandmarks().withFaceDescriptor(), 8000, "detect-timeout");
+  if (!live) return 40;
+  const now = performance.now();
+  meshDraw(v, r && r.landmarks, "warn");
+  if (!r || r.detection.box.width < v.videoWidth * 0.18) {
+    if (now - live.lastFace > LIVE_GAP) { liveFail(st, "ใบหน้าหายไประหว่างตรวจ"); return 1500; }
+    return 40;
+  }
+  live.lastFace = now; live.lastBox = r.detection.box;
+  // ผูกการตรวจกับตัวตน: ทุกเฟรมระหว่างทำคำสั่งต้องเป็นเจ้าของบัญชีเท่านั้น (กันเอารูปผ่านขั้นแรก แล้วให้คนอื่นมาทำคำสั่งแทน)
+  if (ownDistance(r.descriptor) <= LIVE_MATCH) { live.idOk++; live.badRun = 0; } else { live.idBad++; live.badRun++; }
+  if (live.badRun >= 3 || (live.idBad >= 4 && live.idBad > live.idOk)) { liveFail(st, "ใบหน้าไม่ตรงกับบัญชีระหว่างตรวจ"); return 1500; }
   const lm = r.landmarks, step = live.steps[live.i];
-  live.eyes = { L: eyeBox(lm.getLeftEye()), R: eyeBox(lm.getRightEye()), t: performance.now() };
+  if (pend) live.ref = pend;
+  live.eyes = { L: eyeBox(lm.getLeftEye()), R: eyeBox(lm.getRightEye()), t: now };
   let ok = false;
   live.frames++;
   if (step === "blink") {
@@ -1470,11 +1587,12 @@ async function liveTick(v, st) {
       ok = live.hold >= 2;
     }
   }
+  if (ok && live.idOk < 3) ok = false;   // ต้องยืนยันตัวตนได้อย่างน้อย 3 เฟรมระหว่างตรวจ
   if (ok) {
     live.i++;
-    if (live.i >= live.steps.length) { liveTag = live.steps.join("+"); liveOk = true; liveOkAt = Date.now(); liveSamplerStop(); live = null; streak = 0; setStatus(st, "ผ่านแล้ว มองตรงเพื่อยืนยันตัวตน", "ok"); }
+    if (live.i >= live.steps.length) { liveTag = live.steps.join("+") + `|id${live.idOk}/${live.idBad}`; liveOk = true; liveOkAt = Date.now(); liveSamplerStop(); live = null; streak = 0; setStatus(st, "ผ่านแล้ว มองตรงเพื่อยืนยันตัวตน", "ok"); }
     else { liveStepInit(); setStatus(st, liveText(), "warn"); }
-  } else if (LIVE_DEBUG && live) setStatus(st, liveText() + `\n[debug] r=${live.r == null ? "-" : live.r.toFixed(2)} n=${live.n} closed=${live.closed ? 1 : 0}`, "warn");
+  } else if (LIVE_DEBUG && live) setStatus(st, liveText() + `\n[debug] r=${live.r == null ? "-" : live.r.toFixed(2)} n=${live.n} lost=${live.lost} id=${live.idOk}/${live.idBad}`, "warn");
   return 40;
 }
 
@@ -1503,6 +1621,8 @@ async function loop(id) {
         const det = await withTimeout(detectOnce(v), 8000, "detect-timeout");
         if (!scanning || id !== loopId) return;
         detStalls = 0;
+        if (det && det.landmarks) meshDraw(v, det.landmarks, liveOk ? "ok" : ""); else meshClear(v);
+        if (det) faceSeenAt = performance.now(); else if (liveOk && performance.now() - faceSeenAt > 1500) { liveOk = false; liveTag = ""; }   // หน้าหายหลังผ่านคำสั่ง ต้องตรวจใหม่
         if (!det) { streak = 0; if (Date.now() < liveLock) setStatus(st, `รอสักครู่แล้วลองใหม่ (${Math.ceil((liveLock - Date.now()) / 1000)} วินาที)`, "bad"); else setStatus(st, READY); if (tFace && performance.now() - lastSeen > 4000) { tFace = 0; misses = 0; } }
         else if (det.small) { streak = 0; setStatus(st, "เข้าใกล้กล้องอีกนิด", "warn"); }
         else {
@@ -1514,7 +1634,7 @@ async function loop(id) {
             if (streak >= STREAK_NEEDED) {
               if (LIVENESS_ON && !liveOk) {
                 if (Date.now() < liveLock) { streak = 0; setStatus(st, `ลองหลายครั้งเกินไป รออีก ${Math.ceil((liveLock - Date.now()) / 1000)} วินาที`, "bad"); }
-                else liveStart(st);
+                else liveStart(st, det.detection.box);
               } else {
                 busy = true;
                 try { await handleMatch(dist); }
@@ -1949,7 +2069,7 @@ function ringDot(x, y) {   // x,y เป็นหน่วยของวง (1 
 }
 const ringPct = n => { $("#ringPct").textContent = n + "%"; };
 function ringReset() { ringPaint([]); ringEl.classList.remove("done"); ringDot(0, 0); ringPct(0); }
-function ringHide() { $("#regWrap").classList.remove("guided"); ringEl.classList.remove("done"); }
+function ringHide() { meshClear($("#regVideo")); $("#regWrap").classList.remove("guided"); ringEl.classList.remove("done"); }
 // ท่าทางศีรษะ: yaw = ตำแหน่งจมูกระหว่างขอบหน้าซ้าย-ขวา, pitch = ตำแหน่งจมูกบนแกนตา-คาง (คิดตามแกนใบหน้า จึงไม่เพี้ยนเมื่อเอียงคอ)
 function poseOf(lm, mirror) {
   const j = lm.getJawOutline(), n = lm.getNose()[3];
@@ -1981,9 +2101,9 @@ async function guidedCapture(id) {
     }
     if (!alive()) return null;
     stalls = 0;
-    if (dets.length === 0) { recent = []; setStatus(st, "ไม่พบใบหน้า ให้ใบหน้าอยู่กลางวงกลม", "bad"); await sleep(150); continue; }
+    if (dets.length === 0) { meshClear(v); recent = []; setStatus(st, "ไม่พบใบหน้า ให้ใบหน้าอยู่กลางวงกลม", "bad"); await sleep(150); continue; }
     if (dets.length > 1) { recent = []; setStatus(st, "พบหลายใบหน้า ให้เหลือ 1 คน", "bad"); await sleep(150); continue; }
-    const d = dets[0];
+    const d = dets[0]; meshDraw(v, d.landmarks, phase === "rotate" ? "ok" : "");
     if (d.detection.score < 0.6 || d.detection.box.width < v.videoWidth * 0.22) { recent = []; setStatus(st, "เข้าใกล้กล้องอีกนิด ให้ใบหน้าอยู่กลางวงกลม", "warn"); await sleep(120); continue; }
     const pose = poseOf(d.landmarks, mirror);
     if (phase === "center") {
