@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f1f">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -114,6 +115,15 @@ nav button.active{color:var(--pri);background:linear-gradient(180deg,rgba(255,25
 .video-wrap{position:relative;max-width:540px;margin:0 auto;background:#000;border-radius:26px;overflow:hidden;aspect-ratio:4/3;border:1px solid var(--line);box-shadow:0 18px 44px rgba(0,0,0,.4)}
 video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
 video.back{transform:none}
+.rg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+.guided .rg{display:block}
+.guided .frame{display:none}
+.rg .rt{stroke:rgba(255,255,255,.28);stroke-width:1.2;stroke-linecap:round;transition:stroke .15s}
+.rg .rt.on{stroke:#34d399;filter:drop-shadow(0 0 1.4px #34d399)}
+.rg .gd{fill:none;stroke:rgba(255,255,255,.2);stroke-width:.4;stroke-dasharray:1.2 1.8}
+.rg .dot{fill:#fff;filter:drop-shadow(0 0 2px #5ac8fa);transition:cx .09s linear,cy .09s linear}
+.rg .pct{fill:#fff;font-size:5.5px;font-weight:700;text-anchor:middle;paint-order:stroke;stroke:rgba(0,0,0,.6);stroke-width:1.3px}
+.rg.done .rt{stroke:#34d399;filter:drop-shadow(0 0 1.6px #34d399)}
 .frame{position:absolute;inset:9% 18%;pointer-events:none}
 .frame i{position:absolute;width:34px;height:34px;border:3px solid var(--pri);filter:drop-shadow(0 0 8px rgba(90,200,250,.6))}
 .frame i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0;border-radius:14px 0 0 0}
@@ -394,21 +404,26 @@ select{color-scheme:dark}
           <div><label id="lblFRoom">ห้อง</label><input id="fRoom" placeholder="เช่น 1"></div>
         </div>
         <div id="fModeBox" class="hidden" style="margin-top:10px"><label>การบันทึกใบหน้าใหม่ (ถ้าถ่ายใหม่)</label>
-          <select id="fMode"><option value="append">เพิ่มจากภาพเดิม (แนะนำ · เก็บล่าสุดไม่เกิน 9 ภาพ)</option><option value="replace">แทนที่ภาพเดิมทั้งหมด</option></select>
+          <select id="fMode"><option value="append">เพิ่มจากภาพเดิม (แนะนำ · เก็บล่าสุดไม่เกิน 12 ภาพ)</option><option value="replace">แทนที่ภาพเดิมทั้งหมด</option></select>
           <div id="fSamples" class="muted" style="margin-top:4px"></div></div>
         <datalist id="levels"><option>ป.1<option>ป.2<option>ป.3<option>ป.4<option>ป.5<option>ป.6<option>ม.1<option>ม.2<option>ม.3<option>ม.4<option>ม.5<option>ม.6</datalist>
         <label class="check"><input id="fConsent" type="checkbox"><span>ได้รับความยินยอมจากนักเรียนและผู้ปกครองให้ผู้พัฒนาระบบ (นักเรียนผู้ทำวิจัย IS) เก็บข้อมูลใบหน้าเพื่อการวิจัย IS เท่านั้น (PDPA) แล้ว</span></label>
       </div>
       <div class="card">
-        <div class="video-wrap">
+        <div class="video-wrap" id="regWrap">
           <video id="regVideo" playsinline muted></video>
           <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
+          <svg id="regRing" class="rg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <circle class="gd" cx="50" cy="50" r="36"></circle>
+            <circle id="ringDot" class="dot" cx="50" cy="50" r="2.4"></circle>
+            <text id="ringPct" class="pct" x="50" y="91">0%</text>
+          </svg>
         </div>
         <div id="regStatus" class="status">กดปุ่ม "ถ่ายใบหน้า" เพื่อเริ่ม</div>
         <div id="photoPrevBox" class="center hidden" style="margin-bottom:14px"><div id="photoPrev" class="avatar" style="margin:0 auto 6px"></div><div class="muted">รูปโปรไฟล์ (ตัดจากภาพแรก)</div></div>
         <div class="row" style="justify-content:center">
           <button id="btnFlipReg" class="ghost">สลับเป็นกล้องหลัง</button>
-          <button id="btnCapture">ถ่ายใบหน้า (3 ภาพ)</button>
+          <button id="btnCapture">ถ่ายใบหน้า (หมุนหน้า)</button>
           <button id="btnSaveStudent" class="ok">บันทึก</button>
           <button id="btnClearForm" class="ghost">ล้างฟอร์ม</button>
         </div>
@@ -1034,7 +1049,7 @@ function go(tab) {
   $$("#subnav [data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   show($("#subnav"), isAdminTab || (role === "admin" && tab === "stats"));
   ALL_TABS.forEach(t => show($("#tab-" + t), t === tab));
-  stopScan(); stopCam(); stopAdvisor();
+  stopScan(); stopCam(); stopAdvisor(); regRun++; ringHide();
   window.scrollTo({ top: 0 });
   if (tab === "home") renderHome();
   if (tab === "history") loadMyHistory();
@@ -1910,38 +1925,133 @@ async function startRegCam() {
   try { setStatus(st, "กำลังเตรียมกล้อง..."); await ensureModels(); await startCam($("#regVideo"), regFacing); setStatus(st, pendingDescs ? "ถ่ายใบหน้าแล้ว พร้อมบันทึก" : 'กดปุ่ม "ถ่ายใบหน้า" เพื่อเริ่ม'); }
   catch (e) { setStatus(st, "เปิดกล้องไม่ได้: " + e.message, "bad"); }
 }
+/* ---------- ถ่ายใบหน้าแบบหมุนหน้า (คล้าย Face ID) ----------
+   1) มองตรงนิ่ง ๆ ที่กลางวง -> เก็บภาพหน้าตรง + รูปโปรไฟล์ + ค่ากลางของท่าทาง
+   2) หมุนหน้าเป็นวงกลม: จุดขาวคือทิศที่จมูกชี้ (คำนวณจาก landmark ไม่ขึ้นกับการเอียงศีรษะ) เมื่อจุดชนขอบวง ขีดบนวงจะสว่าง
+   3) เก็บ descriptor ทุก 45° (8 ทิศ) รวมหน้าตรง = 9 ค่า และตรวจว่าเป็นคนเดียวกันตลอด ครบเมื่อวงสว่าง >= 90% */
+const RING_N = 60, RING_TY = 0.11, RING_TP = 0.06, RING_TIMEOUT = 50000, RING_DEBUG = /regdebug/.test(location.hash);
+let regRun = 0;
+const ringEl = $("#regRing"), ringTicks = [];
+(() => {
+  const NS = "http://www.w3.org/2000/svg", dot = $("#ringDot");
+  for (let i = 0; i < RING_N; i++) {
+    const a = (i + 0.5) * 2 * Math.PI / RING_N, l = document.createElementNS(NS, "line");
+    l.setAttribute("class", "rt");
+    l.setAttribute("x1", (50 + 39 * Math.cos(a)).toFixed(2)); l.setAttribute("y1", (50 - 39 * Math.sin(a)).toFixed(2));
+    l.setAttribute("x2", (50 + 45 * Math.cos(a)).toFixed(2)); l.setAttribute("y2", (50 - 45 * Math.sin(a)).toFixed(2));
+    ringEl.insertBefore(l, dot); ringTicks.push(l);
+  }
+})();
+function ringPaint(lit) { ringTicks.forEach((t, i) => t.classList.toggle("on", !!lit[i])); }
+function ringDot(x, y) {   // x,y เป็นหน่วยของวง (1 = ขอบวง)
+  const m = Math.hypot(x, y), k = m > 1.15 ? 1.15 / m : 1, d = $("#ringDot");
+  d.setAttribute("cx", (50 + x * k * 36).toFixed(1)); d.setAttribute("cy", (50 - y * k * 36).toFixed(1));
+}
+const ringPct = n => { $("#ringPct").textContent = n + "%"; };
+function ringReset() { ringPaint([]); ringEl.classList.remove("done"); ringDot(0, 0); ringPct(0); }
+function ringHide() { $("#regWrap").classList.remove("guided"); ringEl.classList.remove("done"); }
+// ท่าทางศีรษะ: yaw = ตำแหน่งจมูกระหว่างขอบหน้าซ้าย-ขวา, pitch = ตำแหน่งจมูกบนแกนตา-คาง (คิดตามแกนใบหน้า จึงไม่เพี้ยนเมื่อเอียงคอ)
+function poseOf(lm, mirror) {
+  const j = lm.getJawOutline(), n = lm.getNose()[3];
+  const c = pts => ({ x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length });
+  const eL = c(lm.getLeftEye()), eR = c(lm.getRightEye()), em = { x: (eL.x + eR.x) / 2, y: (eL.y + eR.y) / 2 };
+  const ux = j[16].x - j[0].x, uy = j[16].y - j[0].y, ul2 = ux * ux + uy * uy || 1;
+  const yawRaw = ((n.x - j[0].x) * ux + (n.y - j[0].y) * uy) / ul2;
+  const ax = j[8].x - em.x, ay = j[8].y - em.y, al2 = ax * ax + ay * ay || 1;
+  return { yaw: mirror ? 1 - yawRaw : yawRaw, pitch: ((n.x - em.x) * ax + (n.y - em.y) * ay) / al2 };
+}
+async function guidedCapture(id) {
+  const v = $("#regVideo"), st = $("#regStatus"), mirror = regFacing === "user", alive = () => id === regRun;
+  ringReset(); $("#regWrap").classList.add("guided");
+  const lit = new Uint8Array(RING_N), octs = new Array(8).fill(null), avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  let phase = "center", recent = [], base = null, center = null, photo = null, stalls = 0, swaps = 0, done = false;
+  const t0 = performance.now();
+  setStatus(st, "จัดใบหน้าให้อยู่กลางวงกลม มองตรง ๆ แล้วนิ่งไว้สักครู่", "warn");
+  const describe = () => withTimeout(faceapi.detectSingleFace(v, detOpt()).withFaceLandmarks().withFaceDescriptor(), 8000, "detect-timeout");
+  const covOf = () => lit.reduce((a, b) => a + b, 0);
+  while (performance.now() - t0 < RING_TIMEOUT) {
+    if (!alive()) return null;
+    const ts = performance.now();
+    if (document.hidden || v.readyState < 2 || !v.videoWidth) { await sleep(200); continue; }
+    let dets;
+    try { dets = await withTimeout(faceapi.detectAllFaces(v, scanOpt).withFaceLandmarks(), 8000, "detect-timeout"); }
+    catch (e) {
+      if (++stalls >= 2) throw new Error("ระบบตรวจจับค้าง กดปุ่ม รีเฟรชข้อมูล หรือเปิดหน้านี้ใหม่แล้วลองอีกครั้ง");
+      restartCam("ระบบตรวจจับค้าง"); await sleep(1500); continue;
+    }
+    if (!alive()) return null;
+    stalls = 0;
+    if (dets.length === 0) { recent = []; setStatus(st, "ไม่พบใบหน้า ให้ใบหน้าอยู่กลางวงกลม", "bad"); await sleep(150); continue; }
+    if (dets.length > 1) { recent = []; setStatus(st, "พบหลายใบหน้า ให้เหลือ 1 คน", "bad"); await sleep(150); continue; }
+    const d = dets[0];
+    if (d.detection.score < 0.6 || d.detection.box.width < v.videoWidth * 0.22) { recent = []; setStatus(st, "เข้าใกล้กล้องอีกนิด ให้ใบหน้าอยู่กลางวงกลม", "warn"); await sleep(120); continue; }
+    const pose = poseOf(d.landmarks, mirror);
+    if (phase === "center") {
+      recent.push(pose); if (recent.length > 6) recent.shift();
+      ringDot(0, 0);
+      const ys = recent.map(p => p.yaw), ps = recent.map(p => p.pitch);
+      const steady = recent.length >= 6 && Math.max(...ys) - Math.min(...ys) < 0.03 && Math.max(...ps) - Math.min(...ps) < 0.03 && Math.abs(pose.yaw - 0.5) < 0.1;
+      if (steady) {
+        const f = await describe(); if (!alive()) return null;
+        if (!f) continue;
+        center = Array.from(f.descriptor); photo = grabPhoto(v, f.detection.box, mirror);
+        base = { yaw: avg(ys), pitch: avg(ps) }; phase = "rotate";
+        setStatus(st, "ดีมาก! ตอนนี้หมุนหน้าช้า ๆ เป็นวงกลม ให้จุดขาววิ่งไปชนขอบวงให้ครบรอบ", "ok");
+      } else setStatus(st, "นิ่งสักครู่...", "warn");
+    } else {
+      const x = (pose.yaw - base.yaw) / RING_TY, y = -(pose.pitch - base.pitch) / RING_TP, mag = Math.hypot(x, y);
+      ringDot(x, y);
+      const ang = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+      if (mag >= 0.8) {
+        const sct = Math.floor(ang / (360 / RING_N));
+        for (const k of [-1, 0, 1]) lit[(sct + k + RING_N) % RING_N] = 1;
+        ringPaint(lit);
+        const o = Math.round(ang / 45) % 8; let diff = Math.abs(ang - o * 45); if (diff > 180) diff = 360 - diff;
+        if (!octs[o] && diff <= 15 && mag <= 1.6) {
+          const f = await describe(); if (!alive()) return null;
+          if (f) {
+            if (faceapi.euclideanDistance(Float32Array.from(center), f.descriptor) < 0.75) octs[o] = Array.from(f.descriptor);
+            else if (++swaps >= 3) throw new Error("ใบหน้าเปลี่ยนคนระหว่างถ่าย ให้ผู้ลงทะเบียนคนเดียวทำต่อเนื่อง");
+          }
+        }
+      }
+      const cov = covOf(), got = octs.filter(Boolean).length, pct = Math.round(cov / RING_N * 100);
+      ringPct(pct);
+      if (cov >= RING_N * 0.9 && got >= 6) { done = true; break; }
+      setStatus(st, (mag > 1.8 ? "หันมากเกินไป ลดลงนิดหนึ่ง" : `หมุนหน้าต่อให้ครบรอบ ${pct}%`) + (RING_DEBUG ? `\n[debug] x=${x.toFixed(2)} y=${y.toFixed(2)} มุม=${Math.round(ang)} octs=${got}` : ""), "warn");
+    }
+    await sleep(Math.max(0, 70 - (performance.now() - ts)));
+  }
+  const pct = Math.round(covOf() / RING_N * 100), got = octs.filter(Boolean).length;
+  if (!done) {
+    if (phase !== "rotate") throw new Error("ไม่พบใบหน้านิ่งพอ ลองใหม่ มองกล้องตรง ๆ ให้ใบหน้าอยู่กลางวงกลม");
+    if (!(covOf() >= RING_N * 0.6 && got >= 4)) throw new Error(`หมุนหน้าไม่ครบ (${pct}%) ลองใหม่ หมุนให้จุดขาวชนขอบวงรอบทิศทาง`);
+  }
+  ringEl.classList.add("done"); ringPaint(new Uint8Array(RING_N).fill(1)); ringPct(100);
+  const descs = [center, ...octs.filter(Boolean)].map(a => ({ v: a.map(x => +x.toFixed(4)) }));
+  return { descs, photo, cov: pct };
+}
 $("#btnCapture").onclick = async () => {
   const st = $("#regStatus"), btn = $("#btnCapture");
-  if (!modelsReady || !stream) return;
+  if (!modelsReady || !stream) { setStatus(st, "กล้องหรือโมเดลยังไม่พร้อม กำลังเตรียมใหม่ รอสักครู่แล้วกดอีกครั้ง", "warn"); startRegCam(); return; }
+  const id = ++regRun;
   btn.disabled = true; pendingDescs = null; pendingPhoto = null; show($("#photoPrevBox"), false);
-  let firstPhoto = null;
-  const prompts = ["มองตรง", "หันซ้ายเล็กน้อย", "หันขวาเล็กน้อย"];
-  setStatus(st, `ภาพที่ 1/3: ${prompts[0]}`, "warn"); await sleep(900);
-  const samples = []; let tries = 0;
-  while (samples.length < 3 && tries < 60) {
-    tries++;
-    const dets = await faceapi.detectAllFaces($("#regVideo"), detOpt()).withFaceLandmarks().withFaceDescriptors();
-    if (dets.length === 1 && dets[0].detection.score > 0.7) {
-      if (samples.length === 0) firstPhoto = grabPhoto($("#regVideo"), dets[0].detection.box, regFacing === "user");
-      samples.push({ v: Array.from(dets[0].descriptor).map(x => +x.toFixed(4)) });
-      setStatus(st, samples.length < 3 ? `ถ่ายแล้ว ${samples.length}/3\nต่อไป: ${prompts[samples.length]}` : "ถ่ายครบแล้ว", "warn");
-      await sleep(1800);
-    } else {
-      setStatus(st, dets.length > 1 ? "พบหลายใบหน้า ให้เหลือ 1 คน" : "ไม่พบใบหน้าชัดเจน มองกล้องตรง ๆ", "bad");
-      await sleep(300);
+  try {
+    const r = await guidedCapture(id);
+    if (r && id === regRun) {
+      pendingDescs = r.descs; pendingPhoto = r.photo;
+      if (pendingPhoto) { setAvatar($("#photoPrev"), pendingPhoto); show($("#photoPrevBox"), true); }
+      setStatus(st, `สแกนใบหน้าครบแล้ว (${r.descs.length} มุม · ครอบคลุม ${r.cov}%)\nกด "บันทึก"`, "ok");
+      setTimeout(() => { if (id === regRun) ringHide(); }, 2500);
     }
-  }
-  btn.disabled = false;
-  if (samples.length < 3) return setStatus(st, "ถ่ายไม่สำเร็จ ลองใหม่อีกครั้ง", "bad");
-  pendingDescs = samples; pendingPhoto = firstPhoto;
-  if (pendingPhoto) { setAvatar($("#photoPrev"), pendingPhoto); show($("#photoPrevBox"), true); }
-  setStatus(st, 'ถ่ายใบหน้าครบ 3 ภาพ กด "บันทึก"', "ok");
+  } catch (e) { if (id === regRun) { ringHide(); setStatus(st, e.message, "bad"); } }
+  finally { btn.disabled = false; }
 };
 function clearForm() {
   ["fEmail", "fId", "fFirst", "fLast", "fLevel", "fRoom"].forEach(i => $("#" + i).value = "");
   $("#fConsent").checked = false; $("#fId").disabled = false; $("#fEmail").disabled = false;
   $("#fKind").value = "student"; updateKindLabels();
-  pendingDescs = null; pendingPhoto = null; show($("#photoPrevBox"), false); editing = false; show($("#fModeBox"), false); $("#regTitle").textContent = "ลงทะเบียนใบหน้า";
+  regRun++; ringHide(); pendingDescs = null; pendingPhoto = null; show($("#photoPrevBox"), false); editing = false; show($("#fModeBox"), false); $("#regTitle").textContent = "ลงทะเบียนใบหน้า";
   setStatus($("#regStatus"), 'กดปุ่ม "ถ่ายใบหน้า" เพื่อเริ่ม');
 }
 $("#btnClearForm").onclick = clearForm;
@@ -1957,7 +2067,7 @@ $("#btnHistBack").onclick = () => go("home");
 $("#btnFlipReg").onclick = async () => {
   regFacing = regFacing === "user" ? "environment" : "user";
   $("#btnFlipReg").textContent = regFacing === "user" ? "สลับเป็นกล้องหลัง" : "สลับเป็นกล้องหน้า";
-  pendingDescs = null; pendingPhoto = null; show($("#photoPrevBox"), false);
+  regRun++; ringHide(); pendingDescs = null; pendingPhoto = null; show($("#photoPrevBox"), false);
   await startRegCam();
 };
 $("#btnFlipScan").onclick = async () => {
@@ -1981,15 +2091,19 @@ $("#btnSaveStudent").onclick = async () => {
   if (students.some(s => s.email === email && s.studentId !== id)) return alert("อีเมลนี้ผูกกับนักเรียนคนอื่นแล้ว");
   if (old && !editing && !confirm(`รหัส ${id} มีอยู่แล้ว (${old.firstName}) ต้องการเขียนทับหรือไม่?`)) return;
   if (pendingDescs) {
-    const probe = Float32Array.from(pendingDescs[0].v);
-    for (const s of students) if (s.studentId !== id) for (const d of s._d)
-      if (faceapi.euclideanDistance(probe, d) < 0.4 && !confirm(`ใบหน้านี้คล้ายกับ ${s.firstName} ${s.lastName} (${s.studentId}) มาก บันทึกต่อหรือไม่?`)) return;
+    let hit = null;
+    for (const pd of pendingDescs) {
+      const probe = Float32Array.from(pd.v);
+      for (const s of students) if (!hit && s.studentId !== id) for (const d of s._d) if (faceapi.euclideanDistance(probe, d) < 0.4) { hit = s; break; }
+      if (hit) break;
+    }
+    if (hit && !confirm(`ใบหน้านี้คล้ายกับ ${hit.firstName} ${hit.lastName} (${hit.studentId}) มาก บันทึกต่อหรือไม่?`)) return;
   }
   const data = { kind: isT ? "teacher" : "student", studentId: id, email, firstName: first, lastName: last, level, room, fullName: `${first} ${last}`, consent: true, updatedAt: serverTimestamp(), updatedBy: me.email };
   if (!old) data.createdAt = serverTimestamp();
   if (pendingDescs) {
     const base = (old && editing && $("#fMode").value === "append") ? (old.descriptors || []) : [];
-    data.descriptors = [...base, ...pendingDescs].slice(-9); if (pendingPhoto) data.photo = pendingPhoto;
+    data.descriptors = [...base, ...pendingDescs].slice(-12); if (pendingPhoto) data.photo = pendingPhoto;
   }
   try {
     show($("#mask"), true);
