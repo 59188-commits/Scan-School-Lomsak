@@ -345,6 +345,7 @@ select{color-scheme:dark}
       <button class="seg" data-tab="insight">เชิงลึก</button>
       <button class="seg" data-tab="research">ผลวิจัย</button>
       <button class="seg" data-tab="audit">ประวัติแก้ไข</button>
+      <button class="seg" data-tab="lsapp">ls-app.net</button>
       <button class="seg" data-tab="users">ผู้ดูแล</button>
     </div>
 
@@ -660,6 +661,28 @@ select{color-scheme:dark}
       <div class="card">
         <div class="row"><input id="auFilter" placeholder="ค้นหาชื่อ รหัส อีเมล หรือวันที่" style="flex:1;min-width:200px"><button id="btnAuLoad" class="ghost sm">รีเฟรช</button></div>
         <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>เวลาที่แก้ไข</th><th>การกระทำ</th><th>นักเรียน</th><th>วันที่ของข้อมูล</th><th>ข้อมูลเดิม</th><th>โดย</th></tr></thead><tbody id="auBody"></tbody></table></div>
+      </div>
+    </section>
+    <section id="tab-lsapp" class="hidden">
+      <div class="ph"><h2>เชื่อมกับ ls-app.net</h2><p>ประมวลผลในเบราว์เซอร์นี้เท่านั้น ไฟล์ที่เลือกไม่ถูกอัปโหลดไปที่ใด · ใช้ไฟล์รายชื่อ CSV ที่ส่งออกจาก ls-app.net</p></div>
+      <div class="card">
+        <h3>1) เทียบรายชื่อ</h3>
+        <div class="row"><input id="lsFile" type="file" accept=".csv,.txt,text/csv" style="flex:1;min-width:200px"></div>
+        <div id="lsMap" class="hidden" style="margin-top:12px">
+          <div class="muted">จับคู่คอลัมน์ให้ตรงกับไฟล์ (เลือกให้อัตโนมัติแล้ว แก้ได้)</div>
+          <div class="row" id="lsMapRow" style="margin-top:6px"></div>
+          <button id="btnLsDiff" class="ok sm" style="margin-top:10px">เทียบรายชื่อ</button>
+        </div>
+        <div id="lsDiffOut" style="margin-top:12px"></div>
+      </div>
+      <div class="card">
+        <h3>2) ส่งออกเวลาเข้า-ออกเรียน</h3>
+        <div class="row">
+          <input id="lsDate" type="date" style="width:auto">
+          <label class="muted" style="display:flex;align-items:center;gap:6px"><input id="lsNames" type="checkbox" style="width:auto"> รวมชื่อ-นามสกุล</label>
+          <button id="btnLsExport" class="ok sm">ดาวน์โหลด CSV</button>
+        </div>
+        <div id="lsExpMsg" class="muted" style="margin-top:8px">ได้ไฟล์ CSV (UTF-8) สำหรับนำเข้าที่ ls-app.net ค่าเริ่มต้นไม่รวมชื่อ มีเฉพาะรหัสนักเรียน</div>
       </div>
     </section>
   </main>
@@ -1134,7 +1157,7 @@ async function loadData() {
 }
 
 /* ---------------- Tabs ---------------- */
-const ADMIN_TABS = ["register", "students", "zone", "logs", "insight", "research", "audit", "users"];
+const ADMIN_TABS = ["register", "students", "zone", "logs", "insight", "research", "audit", "lsapp", "users"];
 const ALL_TABS = ["home", "scan", "me", "history", "stats", "advisor", "leave", ...ADMIN_TABS];
 $$("#nav [data-nav]").forEach(b => b.onclick = () => go(b.dataset.nav === "admin" ? "register" : b.dataset.nav));
 $$("#subnav [data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -1165,6 +1188,7 @@ function go(tab) {
   if (tab === "insight") { initRange("#inFrom", "#inTo", 30); if (insightData) drawInsight(); }
   if (tab === "research") { initRange("#rsFrom", "#rsTo", 30); benchFillTargets(); }
   if (tab === "audit") loadAudit();
+  if (tab === "lsapp") lsInit();
 }
 
 /* ---------------- หน้าแรก ---------------- */
@@ -2921,6 +2945,140 @@ $("#btnRsCsv").onclick = () => {
   if (!researchRows.length) return alert("โหลดข้อมูลก่อน");
   downloadCsv(`ผลวิจัยสแกน_${$("#rsFrom").value}_${$("#rsTo").value}.csv`, [["date", "confidence", "scanMs", "miss", "gps_accuracy_m", "zone", "flags", "live"],
     ...researchRows.map(r => [r.date, r.confidence, r.scanMs, r.miss, r.accuracy, r.zone, r.flags, r.live || ""])]);
+};
+
+/* LSAPP:BEGIN เชื่อม ls-app.net ด้วยไฟล์ CSV (แปลงและเทียบในเบราว์เซอร์ ไม่ส่งไฟล์ไปที่ใด) */
+const LS_ALIAS = {
+  studentId: ["studentid", "id", "รหัสนักเรียน", "เลขประจำตัว", "เลขประจำตัวนักเรียน", "รหัส"],
+  firstName: ["firstname", "ชื่อ"], lastName: ["lastname", "นามสกุล"],
+  level: ["level", "ระดับชั้น", "ชั้น"], room: ["room", "ห้อง"]
+};
+const LS_LABEL = { studentId: "รหัสนักเรียน", firstName: "ชื่อ", lastName: "นามสกุล", level: "ชั้น", room: "ห้อง" };
+function lsDecode(buf) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+  catch { return new TextDecoder("windows-874").decode(buf); }   // ไฟล์จากระบบ PHP เก่ามักเป็น TIS-620
+}
+function lsParseCsv(text) {
+  text = text.replace(/^\uFEFF/, "");
+  const first = text.split(/\r?\n/, 1)[0] || "";
+  let delim = ",", best = 0;
+  for (const d of [",", "\t", ";"]) { const n = first.split(d).length; if (n > best) { best = n; delim = d; } }
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); f = ""; rows.push(row); row = []; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ""));
+}
+function lsAutoMap(head) {
+  const k = s => String(s).replace(/\s+/g, "").toLowerCase(), m = {};
+  for (const f in LS_ALIAS) m[f] = head.findIndex(h => LS_ALIAS[f].includes(k(h)));
+  return m;
+}
+const lsId = v => String(v ?? "").trim().replace(/^T-/, "");
+const lsTitle = /^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นางสาว|น\.ส\.|นาย|นาง)\s*/;
+const lsName = v => String(v ?? "").normalize("NFC").replace(lsTitle, "").replace(/\s+/g, " ").trim();
+const lsLevel = v => { const m = String(v ?? "").match(/[1-6]/); return m ? "ม." + m[0] : String(v ?? "").trim(); };
+const lsRoom = v => String(v ?? "").match(/\d+/)?.[0] ?? String(v ?? "").trim();
+const LS_NORM = { firstName: lsName, lastName: lsName, level: lsLevel, room: lsRoom };
+/* เทียบด้วยรหัสนักเรียน: onlyLs = มีใน ls-app.net แต่ยังไม่ลงทะเบียนในระบบสแกน, onlySchool = มีในระบบสแกนแต่ไม่พบใน ls-app.net */
+function lsDiff(rows, map, school) {
+  const get = (r, f) => map[f] >= 0 ? String(r[map[f]] ?? "").trim() : "";
+  const ls = new Map(); let dupes = 0, blank = 0;
+  for (const r of rows.slice(1)) {
+    const id = lsId(get(r, "studentId"));
+    if (!id) { blank++; continue; }
+    if (ls.has(id)) dupes++; else ls.set(id, Object.fromEntries(Object.keys(LS_LABEL).map(f => [f, get(r, f)])));
+  }
+  const sc = new Map(school.map(s => [lsId(s.studentId), s]));
+  const out = { lsCount: ls.size, schoolCount: sc.size, matched: 0, onlyLs: [], onlySchool: [], mism: [], dupes, blank };
+  for (const [id, p] of ls) {
+    const q = sc.get(id);
+    if (!q) { out.onlyLs.push({ id, p }); continue; }
+    const fields = Object.keys(LS_NORM).filter(f => map[f] >= 0 && LS_NORM[f](p[f]) !== LS_NORM[f](q[f]));
+    if (fields.length) out.mism.push({ id, fields, p, q }); else out.matched++;
+  }
+  for (const [id, q] of sc) if (!ls.has(id)) out.onlySchool.push({ id, q });
+  return out;
+}
+function lsCell(v) {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;   // กันสูตรใน Excel
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+const lsCsv = rows => "\uFEFF" + rows.map(r => r.map(lsCell).join(",")).join("\r\n") + "\r\n";
+function lsBuild(date, list, scanBy, outBy, markBy, cls, label, hm, withNames) {
+  const head = ["รหัสนักเรียน", ...(withNames ? ["ชื่อ", "นามสกุล"] : []), "ชั้น", "ห้อง", "วันที่", "เวลาเข้า", "เวลาออก", "สถานะ", "รหัสสถานะ"];
+  const rows = list.map(s => {
+    const sc = scanBy.get(s.studentId), ou = outBy.get(s.studentId), c = cls(sc, markBy.get(s.studentId));
+    return [s.studentId, ...(withNames ? [s.firstName, s.lastName] : []), s.level, s.room, date, sc ? hm(sc.ts) : "", ou ? hm(ou.ts) : "", label[c.k] || c.k, c.k];
+  });
+  return [head, ...rows];
+}
+/* LSAPP:END */
+/* ---------------- แท็บ ls-app.net: ต่อหน้าจอเข้ากับตรรกะด้านบน ---------------- */
+const lsHm = ts => { const d = ts?.toDate?.(); return d ? d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false }) : ""; };
+function lsDownload(name, rows) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lsCsv(rows)], { type: "text/csv;charset=utf-8" })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+let lsRows = null;
+function lsInit() { if (!$("#lsDate").value) $("#lsDate").value = todayStr(); }
+$("#lsFile").onchange = async e => {
+  const f = e.target.files[0]; lsRows = null; show($("#lsMap"), false); $("#lsDiffOut").innerHTML = "";
+  if (!f) return;
+  try {
+    if (f.size > 5e6) throw new Error("ไฟล์ใหญ่เกิน 5 MB");
+    const rows = lsParseCsv(lsDecode(await f.arrayBuffer()));
+    if (rows.length < 2) throw new Error("ไม่พบข้อมูลในไฟล์");
+    lsRows = rows; const auto = lsAutoMap(rows[0]);
+    $("#lsMapRow").innerHTML = Object.keys(LS_LABEL).map(k => `<label class="muted">${LS_LABEL[k]}<select data-f="${k}"><option value="-1">— ไม่ใช้ —</option>${rows[0].map((h, i) => `<option value="${i}"${auto[k] === i ? " selected" : ""}>${esc(h || "คอลัมน์ " + (i + 1))}</option>`).join("")}</select></label>`).join("");
+    show($("#lsMap"), true);
+  } catch (err) { alert("อ่านไฟล์ไม่สำเร็จ: " + err.message); }
+};
+$("#btnLsDiff").onclick = () => {
+  if (!lsRows) return;
+  const map = {}; $$("#lsMapRow select").forEach(s => map[s.dataset.f] = +s.value);
+  if (map.studentId < 0) return alert("ต้องเลือกคอลัมน์รหัสนักเรียน");
+  const d = lsDiff(lsRows, map, students.filter(s => kindOf(s) === "student"));
+  const CAP = 200, nm = p => esc(`${p.firstName || ""} ${p.lastName || ""}`.trim()), cls = p => esc(`${p.level || ""}/${p.room || ""}`);
+  const table = (head, rows) => `<div class="tablewrap"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, CAP).map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${rows.length > CAP ? `<div class="muted">แสดง ${CAP} รายการแรก ดาวน์โหลดรายงานเพื่อดูทั้งหมด</div>` : ""}`;
+  const sect = (title, n, body) => `<details style="margin-top:10px"><summary>${title} <b>${n}</b></summary>${n ? body : ""}</details>`;
+  $("#lsDiffOut").innerHTML =
+    `<div class="row"><span class="chip">ls-app.net ${d.lsCount} คน</span><span class="chip">ระบบสแกน ${d.schoolCount} คน</span><span class="chip">ตรงกัน ${d.matched}</span></div>` +
+    (d.dupes || d.blank ? `<div class="muted" style="margin-top:6px">ข้ามแถวรหัสซ้ำ ${d.dupes} · แถวไม่มีรหัส ${d.blank}</div>` : "") +
+    sect("ข้อมูลไม่ตรงกัน", d.mism.length, table(["รหัส", "ฟิลด์", "ls-app.net", "ระบบสแกน"], d.mism.map(m => [esc(m.id), m.fields.map(f => LS_LABEL[f]).join(", "), m.fields.map(f => esc(m.p[f])).join(" · "), m.fields.map(f => esc(m.q[f])).join(" · ")]))) +
+    sect("มีในระบบสแกน แต่ไม่พบใน ls-app.net (ควรตรวจ)", d.onlySchool.length, table(["รหัส", "ชื่อ", "ชั้น/ห้อง"], d.onlySchool.map(x => [esc(x.id), nm(x.q), cls(x.q)]))) +
+    sect("มีใน ls-app.net แต่ยังไม่ลงทะเบียนในระบบสแกน", d.onlyLs.length, table(["รหัส", "ชื่อ", "ชั้น/ห้อง"], d.onlyLs.map(x => [esc(x.id), nm(x.p), cls(x.p)]))) +
+    `<button id="btnLsRep" class="ghost sm" style="margin-top:12px">ดาวน์โหลดรายงานส่วนต่าง (CSV)</button>`;
+  $("#btnLsRep").onclick = () => lsDownload("roster_diff.csv", [["ประเภท", "รหัส", "ชื่อ", "นามสกุล", "ชั้น", "ห้อง", "ฟิลด์ที่ไม่ตรง"],
+    ...d.mism.map(m => ["ข้อมูลไม่ตรง", m.id, m.p.firstName, m.p.lastName, m.p.level, m.p.room, m.fields.map(f => LS_LABEL[f]).join("/")]),
+    ...d.onlySchool.map(x => ["มีเฉพาะระบบสแกน", x.id, x.q.firstName, x.q.lastName, x.q.level, x.q.room, ""]),
+    ...d.onlyLs.map(x => ["ยังไม่ลงทะเบียนในระบบสแกน", x.id, x.p.firstName, x.p.lastName, x.p.level, x.p.room, ""])]);
+};
+$("#btnLsExport").onclick = async () => {
+  const date = $("#lsDate").value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("เลือกวันที่ก่อน");
+  if (date > todayStr()) return alert("ห้ามเลือกวันที่ในอนาคต");
+  if (isOffDay(date)) return alert("วันที่เลือกเป็นวันหยุดตามปฏิทินที่ตั้งไว้ ไม่มีข้อมูลให้ส่งออก");
+  show($("#mask"), true);
+  try {
+    const q = c => getDocs(query(collection(db, c), where("date", "==", date)));
+    const [a, b, c] = await Promise.all([q("scans"), q("checkouts"), q("marks")]);
+    const by = s => new Map(s.docs.map(d => [d.data().studentId, d.data()]));
+    const list = students.filter(s => kindOf(s) === "student").sort((x, y) => (x.level + x.room + x.studentId).localeCompare(y.level + y.room + y.studentId, "th"));
+    const label = Object.fromEntries(Object.entries(ST).map(([k, v]) => [k, v[0]]));
+    const rows = lsBuild(date, list, by(a), by(b), by(c), classify, label, lsHm, $("#lsNames").checked);
+    lsDownload(`attendance_${date}.csv`, rows);
+    $("#lsExpMsg").textContent = `ส่งออก ${rows.length - 1} คน (เฉพาะนักเรียนที่ลงทะเบียนในระบบสแกน)`;
+  } catch (e) { alert("ส่งออกไม่สำเร็จ: " + e.message); }
+  show($("#mask"), false);
 };
 
 let auditRows = [];
